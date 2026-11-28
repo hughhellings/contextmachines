@@ -1,0 +1,39 @@
+[
+  {
+    "allowValues": ["class_type", "guests", "waiver_signed"],
+    "rules": [
+      {
+        "id": "waiver-before-first-class",
+        "version": 1,
+        "kind": "deterministic",
+        "bindsTo": { "actions": ["booking.create"] },
+        "when": {
+          "op": "and",
+          "args": [
+            { "op": "not", "arg": { "op": "exists", "arg": { "var": "fields.member_since" } } },
+            { "op": "not", "arg": { "op": "eq", "left": { "var": "fields.waiver_signed.value" }, "right": { "lit": true } } }
+          ]
+        },
+        "action": "block",
+        "message": "A first class needs the health waiver signed at the front desk or in the app.",
+        "status": "approved"
+      },
+      {
+        "id": "heated-room-guest-limit",
+        "version": 1,
+        "kind": "deterministic",
+        "bindsTo": { "actions": ["booking.create"] },
+        "when": {
+          "op": "and",
+          "args": [
+            { "op": "in", "left": { "var": "fields.class_type.value" }, "right": { "lit": ["hot-yoga", "spin"] } },
+            { "op": "gt", "left": { "var": "fields.guests.value" }, "right": { "lit": 1 } }
+          ]
+        },
+        "action": "nudge",
+        "message": "Heated rooms and spin bikes are tight on space: one guest per member, please.",
+        "status": "approved"
+      }
+    ]
+  }
+]

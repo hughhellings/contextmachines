@@ -1,0 +1,300 @@
+{
+  "schemaVersion": "map-1",
+  "url": "http://localhost:3000/",
+  "learnedAt": "2026-11-28T09:47:42.094Z",
+  "product": "Tally is an invoicing product for businesses that bill clients. It lets a user keep clients, create and send invoices, connect payments so invoices can be paid online, and export reports.",
+  "mainAction": {
+    "id": "invoice.create",
+    "label": "Save invoice",
+    "reason": "the AI's reading of the product: Creating invoices is the core thing the product is for, and sending them from the invoice page is what follows.",
+    "source": "ai"
+  },
+  "setupSteps": [],
+  "journeys": [
+    {
+      "name": "Connect payments",
+      "screens": [
+        "/dashboard",
+        "/settings/payments"
+      ]
+    },
+    {
+      "name": "Export a report",
+      "screens": [
+        "/dashboard",
+        "/reports"
+      ]
+    }
+  ],
+  "screens": [
+    {
+      "path": "/dashboard",
+      "title": "Dashboard | Tally",
+      "headings": [
+        "Dashboard",
+        "Recent invoices"
+      ],
+      "photo": "screens/dashboard.jpg"
+    },
+    {
+      "path": "/invoices/new",
+      "title": "New invoice | Tally",
+      "headings": [
+        "Create invoice"
+      ],
+      "photo": "screens/invoices_new-4f8957.jpg"
+    },
+    {
+      "path": "/invoices/:id",
+      "title": "Invoice 1 | Tally",
+      "headings": [
+        "Invoice INV-1"
+      ],
+      "photo": "screens/invoices_id-bd401b.jpg"
+    },
+    {
+      "path": "/",
+      "title": "Log in | Tally",
+      "headings": [
+        "Welcome back"
+      ],
+      "photo": "screens/home-42099b.jpg"
+    },
+    {
+      "path": "/clients/new",
+      "title": "New client | Tally",
+      "headings": [
+        "New client"
+      ],
+      "photo": "screens/clients_new-2727df.jpg"
+    },
+    {
+      "path": "/reports",
+      "title": "Reports | Tally",
+      "headings": [
+        "Reports"
+      ],
+      "photo": "screens/reports.jpg"
+    },
+    {
+      "path": "/settings/payments",
+      "title": "Payments | Tally",
+      "headings": [
+        "Get paid online"
+      ],
+      "photo": "screens/settings_payments-84d758.jpg"
+    }
+  ],
+  "actions": [
+    {
+      "id": "client.create",
+      "name": "Save client",
+      "does": "Saves a new client with its name and VAT number.",
+      "onScreen": "Save client",
+      "kind": "save",
+      "request": "POST /api/clients",
+      "pages": [
+        "/clients/new"
+      ]
+    },
+    {
+      "id": "invoice.create",
+      "name": "Save invoice",
+      "does": "Creates an invoice for a client with an amount and reg. no.",
+      "onScreen": "Save invoice",
+      "kind": "save",
+      "request": "POST /api/invoices",
+      "pages": [
+        "/invoices/new"
+      ]
+    },
+    {
+      "id": "payment.connect",
+      "name": "Connect payments",
+      "does": "Connects the payments account using the account number entered.",
+      "onScreen": "Connect payments",
+      "kind": "save",
+      "request": "POST /api/payments/connect",
+      "pages": [
+        "/settings/payments"
+      ]
+    },
+    {
+      "id": "report.export",
+      "name": "Export CSV",
+      "does": "Exports the report as a CSV file.",
+      "onScreen": "Export CSV",
+      "kind": "save",
+      "request": "POST /api/reports/export",
+      "pages": [
+        "/reports"
+      ]
+    },
+    {
+      "id": "invoice.send",
+      "name": "Send invoice",
+      "does": "Sends an existing invoice from its invoice page.",
+      "onScreen": "Send invoice",
+      "kind": "save",
+      "request": "POST /api/invoices/:id/send",
+      "pages": [
+        "/invoices/:id"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "kind": "does_nothing",
+      "screen": "/dashboard",
+      "target": "Import invoices",
+      "evidence": "nothing changed on screen, and no request, navigation or dialog followed",
+      "count": 1
+    }
+  ],
+  "predictions": [],
+  "learner": {
+    "visited": 7,
+    "stoppedBy": "complete",
+    "savesStopped": 6,
+    "sentByPage": 0,
+    "savesWentThrough": false,
+    "seconds": 55,
+    "errors": [],
+    "stoppedFrom": {
+      "listed": 5,
+      "signIn": 1,
+      "background": 0
+    },
+    "stoppedAtDoor": true,
+    "standIn": {
+      "status": "no_adapter",
+      "message": "Nothing the stand-in user opened asked for a session it could answer, so only the public pages were learned.",
+      "reached": 0,
+      "notReached": [
+        {
+          "path": "/",
+          "why": "sign_in"
+        }
+      ],
+      "stoppedBy": "complete"
+    },
+    "wallOffer": "add-code",
+    "aiFlag": "claude-code",
+    "measured": 7,
+    "timing": {
+      "stages": {
+        "sign-in known": 7166,
+        "first item": 34110,
+        "browser ends": 39058,
+        "reading ends": 55131,
+        "review ends": 55131,
+        "last look ends": 55131
+      },
+      "scan": {
+        "load": 3738,
+        "read": 849,
+        "photo": 99,
+        "checks": 1603,
+        "forms": 13655,
+        "commands": 3521,
+        "buttons": 12489,
+        "public pass": 38911
+      },
+      "asks": [
+        {
+          "what": "You review a web product the way a person trying",
+          "model": "claude-opus-5-5",
+          "chars": 4997,
+          "ms": 11865,
+          "at": 39077,
+          "part": "review",
+          "tokens": {
+            "input": 2,
+            "cacheRead": 2809,
+            "cacheWrite": 370,
+            "output": 989
+          }
+        },
+        {
+          "what": "You are a product analyst. You are given the fea",
+          "model": "claude-haiku-5-5",
+          "chars": 8309,
+          "ms": 16041,
+          "at": 39086,
+          "part": "review",
+          "tokens": {
+            "input": 2,
+            "cacheRead": 4448,
+            "cacheWrite": 394,
+            "output": 3612
+          }
+        }
+      ]
+    },
+    "ai": {
+      "via": "your Claude Code sign-in",
+      "asks": 2,
+      "tokens": 12626,
+      "input": 4,
+      "cacheRead": 7257,
+      "cacheWrite": 764,
+      "output": 4601,
+      "cached": 90,
+      "model": "claude-haiku-5-5",
+      "models": [
+        "claude-haiku-5-5",
+        "claude-opus-5-5"
+      ]
+    },
+    "review": {
+      "ran": true,
+      "screens": 7,
+      "raised": 0,
+      "kept": 0,
+      "dropped": {},
+      "seconds": 12
+    }
+  },
+  "fixes": [
+    {
+      "id": "does_nothing-e12f7b073d",
+      "status": "proven",
+      "from": "finding",
+      "kind": "does_nothing",
+      "title": "\"Import invoices\" does nothing when pressed",
+      "screen": "/dashboard",
+      "screens": [
+        "/dashboard"
+      ],
+      "evidence": [
+        "nothing changed on screen, and no request, navigation or dialog followed"
+      ],
+      "fix": "Wire this button to the action the product intends, or remove it: nothing changed on screen and nothing was sent within 2 seconds of the press.",
+      "where": {
+        "file": "index.html",
+        "line": 100,
+        "code": "…paid.</p></div><div class=\"actions\"><button id=\"import\">Import invoices</button><button class=\"primary\" id=\"new\">New invoice</button></div></div>"
+      },
+      "photo": "screens/dashboard.jpg"
+    }
+  ],
+  "newUser": {
+    "status": "not_walked",
+    "message": "The app didn't take the new account's session, so nothing was seen as one.",
+    "screens": [],
+    "firstRun": [],
+    "notReached": []
+  },
+  "journeyWalk": {
+    "status": "not_walked",
+    "message": "Journeys weren't walked: they need the made-up user past the sign-in, and it didn't get past it this run.",
+    "legend": "Finished means the screens moved on with saves answered in the browser. It says nothing about your real server.",
+    "limitSeconds": 0,
+    "seconds": 0,
+    "journeys": [],
+    "notFinished": [],
+    "notReached": [],
+    "leftAlone": 0,
+    "looked": []
+  }
+}

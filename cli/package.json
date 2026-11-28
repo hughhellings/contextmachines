@@ -1,0 +1,19 @@
+{
+  "name": "@contextmachines/cli",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "contextmachines": "./bin.mjs"
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.61.0",
+    "zod": "^4.6.7",
+    "@contextmachines/scanner": "0.0.0",
+    "@contextmachines/schemas": "0.0.0"
+  }
+}

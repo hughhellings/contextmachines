@@ -1,0 +1,248 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request makes the older run moot, so a pull request's runs share a group and
+  # cancel. A push to main is grouped by its commit, so every commit gets a run of its own.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Development runs the TypeScript sources directly, which needs a current Node.
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The README's first command installs the browser for one Playwright version: a bump of the CLI's
+      # Playwright (Dependabot's, say) that left it behind would install a browser the CLI can't use.
+      - name: The README installs the browser the CLI drives
+        run: |
+          want="$(node -p 'require("./cli/package.json").dependencies.playwright')"
+          if ! grep -qF "npx playwright@$want install chromium" README.md; then
+            echo "::error file=README.md::README.md should say 'npx playwright@$want install chromium', the Playwright cli/package.json depends on."
+            exit 1
+          fi
+      - run: npm run typecheck
+      - run: npm run build:snippet
+      - run: npm run build
+
+  # The whole suite on a 2-CPU runner. Left to themselves both runners pick one worker there (CPUs
+  # minus one), so everything ran one file at a time: a quarter of the vitest files and a quarter of
+  # the node:test files, one after the other, came to 40-50 minutes and hit the time limit. The tests
+  # mostly wait on a browser, not the CPU, so each job runs two at a time, and the two runners are
+  # separate jobs, split finer, so each has its own clock. The slowest single file (the scanner's
+  # stand-in proof) takes about 11 minutes on its own: no split makes a vitest job shorter than that.
+  vitest:
+    name: vitest, shard ${{ matrix.shard }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:snippet
+      - run: npx vitest run --passWithNoTests --maxWorkers=2 --shard=${{ matrix.shard }}/4
+
+  # The CLI's, the app's and the engine's own tests (node:test).
+  node-test:
+    name: node:test, shard ${{ matrix.shard }} of 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:snippet
+      - name: node:test files, this shard's sixth
+        # A hang fails by name after six minutes, rather than the job at its time limit.
+        run: |
+          files="$(node -p 'require("./package.json").scripts["test:node"].split(" ").slice(2).join(" ")')"
+          # shellcheck disable=SC2086
+          node --test --test-concurrency=2 --test-timeout=360000 --test-shard=${{ matrix.shard }}/6 $files
+
+  # The CLI's and the Action's own tests where people run them, and the built CLI started there.
+  os:
+    name: CLI tests on ${{ matrix.os }}, shard ${{ matrix.shard }} of 3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        # About 70 minutes of tests one at a time; macOS runs two at once (3 CPUs), Windows three.
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The files as the npm package has them: cli/'s documents are links to the root's, which git on
+      # Windows would check out as small text files, and LF would become CRLF.
+      - run: |
+          git config --global core.symlinks true
+          git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install chromium
+      # A note with relative links is a copy with them made absolute, so GitHub's cli/ page reads right.
+      - name: cli/'s documents are the root's
+        run: |
+          for f in README.md PRIVACY.md CHANGELOG.md LICENSE NOTICE; do
+            node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              import { absoluteLinks } from "./cli/build.mjs";
+              const f = process.argv[1], root = readFileSync(f, "utf8");
+              process.exit(readFileSync(`cli/${f}`, "utf8") === (f.endsWith(".md") ? absoluteLinks(root) : root) ? 0 : 1);
+            ' "$f" || { echo "::error file=cli/$f::cli/$f is not the root's $f (a link checked out as a file?)"; exit 1; }
+          done
+      - run: npm run build:snippet
+      - run: node --test --test-timeout=360000 --test-shard=${{ matrix.shard }}/3 cli/*.test.ts action/*.test.ts
+      - name: The built CLI starts
+        run: |
+          npm run build
+          want="$(node -p 'require("./cli/package.json").version')"
+          got="$(node cli/dist/bin.mjs --version)"
+          test "$got" = "contextmachines $want" || { echo "::error::--version said '$got', expected 'contextmachines $want'"; exit 1; }
+          node cli/dist/bin.mjs --help > /dev/null
+          node cli/dist/bin.mjs learn --help > /dev/null
+      # The real Claude Code and Codex, as npm installs them on Windows: found through their .cmd
+      # launchers and started with no shell, as every ask starts them. Signing in can't be tried here.
+      - name: Claude Code and Codex start on Windows without a shell
+        if: runner.os == 'Windows'
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/agents" --no-audit --no-fund @anthropic-ai/claude-code@2.1.322 @openai/codex@0.167.1
+          AGENTS_BIN="$RUNNER_TEMP/agents" node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { agentLaunch } from "./cli/hand-off.ts";
+            for (const agent of ["claude", "codex"]) {
+              const launch = agentLaunch(agent, { PATH: process.env.AGENTS_BIN }, "win32");
+              if (!launch) {
+                console.log(`::error::${agent}: its launcher in ${process.env.AGENTS_BIN} could not be read`);
+                process.exit(1);
+              }
+              const run = spawnSync(launch.command, [...launch.args, "--version"], { encoding: "utf8", timeout: 60000 });
+              console.log(agent, JSON.stringify(launch), "exit", run.status, (run.stdout || run.stderr || "").trim());
+              if (run.status !== 0) process.exit(1);
+            }
+          '
+
+  package:
+    name: Pack and run on Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The published package is one bundled JavaScript file: it must run on every Node it says it supports.
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Pack
+        run: |
+          cd cli/dist
+          npm pack --silent > ../../packed.txt
+          echo "TARBALL=$PWD/$(cat ../../packed.txt)" >> "$GITHUB_ENV"
+          # Its licence, its notice and the bundled packages' licences.
+          listed="$(tar -tzf "$(cat ../../packed.txt)")"
+          for f in LICENSE NOTICE THIRD-PARTY-NOTICES.txt; do echo "$listed" | grep -qx "package/$f" || { echo "::error::the package has no $f"; exit 1; }; done
+          # Published as it's packed: npm changes nothing on the way (it once dropped a "./bin.mjs" command).
+          # Tried on a copy under a version no release has, as npm refuses one that's already out.
+          dry="$RUNNER_TEMP/dry" && rm -rf "$dry" && cp -R . "$dry"
+          (cd "$dry" && npm pkg set version="0.0.0-ci.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" && npm publish --dry-run --tag ci) > ../../publish.txt 2>&1 || { cat ../../publish.txt; exit 1; }
+          if grep -q "auto-corrected" ../../publish.txt; then cat ../../publish.txt; echo "::error::npm would change package.json when publishing"; exit 1; fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the package as a user would
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$TARBALL"
+          npx contextmachines --help
+          # The browser for the Playwright the package depends on, not whichever npx would fetch.
+          npx playwright install --with-deps chromium
+      - name: Learn the example app, without an AI
+        run: |
+          node examples/invoice/server.mjs &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/ > /dev/null && break; sleep 1; done
+          cd "$RUNNER_TEMP/try"
+          npx contextmachines learn http://localhost:3000 --ai none --minutes 1 --out out
+          test -s out/PRODUCT.md
+          test -s out/map.json
+          # The example has one dead button and nothing else wrong: exactly that issue, and no false alarm.
+          node -e '
+            const m = require("./out/map.json");
+            const issues = m.findings.map((f) => `${f.kind} ${f.target}`);
+            if (m.screens.length < 6) throw new Error(`only ${m.screens.length} screens`);
+            if (issues.join() !== "does_nothing Import invoices") throw new Error(`expected one issue, "Import invoices" does nothing; got: ${issues.join("; ") || "none"}`);
+          '
+
+  action:
+    name: The Action, on the example app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      # The Action runs the published package; here it runs this commit's CLI instead (its `cli` input).
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - name: Start the example app, before and after a change
+        run: |
+          node examples/invoice/server.mjs &
+          PORT=3001 node examples/invoice/server.mjs --changed &
+          for port in 3000 3001; do for i in $(seq 1 30); do curl -sf "http://localhost:$port/" > /dev/null && break; sleep 1; done; done
+      - id: product
+        uses: ./action
+        with:
+          url: http://localhost:3001
+          base-url: http://localhost:3000
+          minutes: "1"
+          comment: "false"
+          artifact: "false"
+          cli: cli/dist/contextmachines.mjs
+      - name: The change was seen
+        run: test "${{ steps.product.outputs.changed }}" = "true"
