@@ -5,11 +5,10 @@
  * It never prints a key: only the name of the setting that holds one.
  */
 import { homedir } from "node:os";
-import { sep } from "node:path";
 import { PROVIDERS } from "./providers/index.ts";
 import { browserCommand, browserInstalled, detectAi, type AiOption } from "./init.ts";
 import { colors, colorWanted, safe, wrapTo } from "./term.ts";
-import { defaultOut, inProject } from "./where.ts";
+import { defaultOut, homeShort, inProject } from "./where.ts";
 
 export const DOCTOR_ABOUT = "Checks this machine is ready to test, without starting anything: the Node version, the browser, which AI is there to run the tests, and whether this folder is a project and where results will be written. Each line is ✓ or ✗, with what to do for each ✗. Nothing is downloaded, visited or asked; a key is never printed, only the name of the setting that holds it.";
 export const DOCTOR_EXIT_MEANINGS: [number, string][] = [
@@ -82,7 +81,7 @@ export async function doctorChecks(deps: DoctorDeps = {}): Promise<Check[]> {
   const home = deps.home ?? homedir();
   const out = defaultOut(cwd, home, env);
   const project = inProject(cwd, home);
-  const shown = out === home || out.startsWith(`${home}${sep}`) ? `~${out.slice(home.length)}` : out;
+  const shown = homeShort(out, home);
   checks.push({ ok: true, what: `${project ? "This folder is a project" : "This folder isn't a project"}: results go to ${safe(shown)}`, ...(project ? {} : { fix: "In your app's folder, npx contextmachines init sets it up there." }), needed: false });
   return checks;
 }

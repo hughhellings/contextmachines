@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { after, describe, it } from "node:test";
-import { defaultOut, inProject } from "./where.ts";
+import { defaultOut, homeShort, inProject, underHome } from "./where.ts";
+import { sessionKeptNote } from "./test-command.ts";
 
 const home = mkdtempSync(join(tmpdir(), "cm-where-"));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -27,6 +28,36 @@ describe("where runs are kept", () => {
   });
   it("CI and folders outside the home folder keep the folder where it runs", () => {
     assert.equal(defaultOut(dir("plain"), home, { CI: "true" }), join(home, "plain", "contextmachines"));
-    assert.equal(defaultOut("/opt/build", home, {}), "/opt/build/contextmachines");
+    const outside = resolve("/opt/build"); // D:\opt\build on Windows: still a folder outside home
+    assert.equal(defaultOut(outside, home, {}), join(outside, "contextmachines"));
+  });
+  it("knows a folder under home the Windows way too: backslashes, any case, not a look-alike sibling", () => {
+    const h = "C:\\Users\\runner";
+    assert.equal(underHome("C:\\Users\\runner", h, win32), true);
+    assert.equal(underHome("C:\\Users\\runner\\Desktop", h, win32), true);
+    assert.equal(underHome("c:\\users\\RUNNER\\Desktop", h, win32), true);
+    assert.equal(underHome("C:\\Users\\runner\\..foo", h, win32), true);
+    assert.equal(underHome("C:\\Users\\runner2\\Desktop", h, win32), false);
+    assert.equal(underHome("D:\\opt\\build", h, win32), false);
+    assert.equal(underHome("C:\\Users", h, win32), false);
+  });
+  it("shows the home folder as ~ on any OS, as underHome tells it (any case on Windows), and never a look-alike sibling", () => {
+    assert.equal(homeShort("/home/ann", "/home/ann", posix), "~");
+    assert.equal(homeShort("/home/ann/.contextmachines", "/home/ann", posix), "~/.contextmachines");
+    assert.equal(homeShort("/home/ann2/x", "/home/ann", posix), "/home/ann2/x");
+    assert.equal(homeShort("/opt/build", "/home/ann", posix), "/opt/build");
+    const h = "C:\\Users\\runner";
+    assert.equal(homeShort("c:\\users\\RUNNER\\.contextmachines", h, win32), "~\\.contextmachines");
+    assert.equal(homeShort("C:\\Users\\runner2\\x", h, win32), "C:\\Users\\runner2\\x");
+    assert.equal(homeShort("D:\\proj", h, win32), "D:\\proj");
+  });
+});
+
+describe("what a saved session's line says about who can read it", () => {
+  it("owner-only where files have modes; on Windows, which has none, it never claims it", () => {
+    assert.equal(sessionKeptNote("darwin"), "git-ignored, only you can read it");
+    assert.equal(sessionKeptNote("linux"), "git-ignored, only you can read it");
+    assert.doesNotMatch(sessionKeptNote("win32"), /only you/);
+    assert.match(sessionKeptNote("win32"), /git-ignored/);
   });
 });

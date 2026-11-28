@@ -123,6 +123,12 @@ export interface RecordOptions {
   cover?: boolean;
   /** The hosts the cover's guard looks for stored values on (the run's site, hosts it was allowed). */
   coverHosts?: readonly string[];
+  /**
+   * A page drawn the moment the tab opens, before anything else is set up (a run signed in as an account:
+   * the card saying so). The video starts at the first frame the browser sends, so its first frame is this,
+   * never a blank tab, however slow the machine.
+   */
+  openingCard?: string;
 }
 
 /** A fresh context of `b`, recording into `dir`. Whoever started the browser closes it. */
@@ -145,6 +151,11 @@ export async function record(dir: string, b: Browser, o: RecordOptions = {}): Pr
   // A closed shadow root is read like an open one (shadow.ts).
   await seeShadowRoots(context);
   const page = await context.newPage();
+  if (o.openingCard) {
+    await page.setContent(o.openingCard).catch(() => {});
+    // Waited until the card has been painted (two frames drawn), so nothing set up after it can come before its first frame.
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))).catch(() => {});
+  }
   const cover = o.noMedia || !o.cover ? undefined : await Cover.attach(page, { ...(o.fields ? { fields: o.fields } : {}), hosts: o.coverHosts ?? [] });
   const begun = Date.now();
   let shown = () => page;

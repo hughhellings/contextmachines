@@ -14,8 +14,8 @@
  * NO_COLOR, an agent) gets the plain help instead: questions need a person at a terminal.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { answered, confirm, end, multiselect, oneRow, rail, railRaw, room, select, Stopped, text, title, type Io, type Option, type PromptInput, type PromptOutput } from "./prompts.ts";
 import { publicUrl, redact, startUrl } from "./report.ts";
 import { CONFIG_FILE, detectAi, projectIdentity, readProjectConfig, saveAddress } from "./init.ts";
@@ -136,8 +136,10 @@ const sentence = (t: string) => {
 
 /** A path or address that opens when clicked, where the terminal takes links; else as it is. */
 function link(path: string, links: Links | undefined, cwd: string): string {
-  const near = path.startsWith(cwd + "/") ? path.slice(cwd.length + 1) : path;
-  return links ? linked(pathToFileURL(path).href, near) : near;
+  // Relative to here when inside it, with this OS's separators ("\\" on Windows); else the whole path.
+  const rel = relative(cwd, path);
+  const near = rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : path;
+  return links ? linked(links.file(path), near) : near;
 }
 
 /** A task's result: its mark and verdict, the goal wrapped beside it; for anything but a pass, why and its report. */

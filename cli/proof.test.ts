@@ -172,6 +172,14 @@ describe("proof: the verdict from before and after (pure)", () => {
     assert.match(judgeProof(gone, before(3), [{ url: "http://s/", counts: { Lunges: 1 } }]).why, /more than one went/);
     assert.equal(judgeProof(gone, new Map(), [{ url: "http://s/", counts: { Lunges: 0 } }]).status, "unmeasured");
   });
+  it("a delete read while the page was still loading: fewer is no proof, never held", () => {
+    const gone = { kind: "gone" as const, values: ["Lunges"], since: 1, press: 1 };
+    const p = judgeProof(gone, before(3), [{ url: "http://s/", counts: { Lunges: 2 }, unsettled: true }]);
+    assert.equal(p.status, "failed");
+    assert.match(p.why, /still loading/);
+    assert.match(judgeProof(gone, before(3), [{ url: "http://s/", counts: { Lunges: 0 }, unsettled: true }]).why, /still loading/);
+    assert.match(judgeProof(gone, before(3), [{ url: "http://s/", counts: { Lunges: 3 }, unsettled: true }]).why, /still shows/);
+  });
   it("the before is the highest count on any reading up to the press, per page", () => {
     const r: Reading[] = [{ seq: 0, url: "http://s/", text: fold("") }, { seq: 1, url: "http://s/", text: fold("Lunges") }, { seq: 4, url: "http://s/", text: fold("Lunges Lunges") }];
     assert.equal(baselines(r, ["Lunges"], 1).get("http://s/")?.get("Lunges"), 1);
@@ -207,7 +215,7 @@ describe("marker (shared with the proof)", () => {
 interface Row {
   name: string;
 }
-const state: Record<string, { rows: Row[]; on?: boolean; slow?: Row[]; note?: string }> = {};
+const state: Record<string, { rows: Row[]; on?: boolean; slow?: Row[]; note?: string; deleted?: boolean; /** How late the rows fetch answers after a delete, ms (default 1000). */ rowsMs?: number }> = {};
 let server: Server;
 let base = "";
 let browser: Browser;
@@ -223,7 +231,7 @@ function page(id: string, mode: string): string {
 <label>Name <input id="name"></label> <button type="button" id="save">Save</button>
 <label>Theme <button type="button" role="switch" id="sw" aria-checked="${s.on ? "true" : "false"}">Dark mode</button></label>
 <p id="msg" role="status"></p>
-<table><tbody id="rows">${rows}</tbody></table>
+<table><tbody id="rows">${mode.startsWith("late") ? "" : rows}</tbody></table>
 <p id="tick">Visitors: 0</p>
 ${mode.startsWith("note") ? `<label>Invoice notes <textarea id="note">${esc(s.note ?? "")}</textarea></label><button type="button" id="savenote">Save note</button>` : ""}
 ${mode === "flash" ? `<form id="signin"><input type="password" aria-label="Password"></form><script>setTimeout(() => document.getElementById("signin").remove(), 1200);</script>` : ""}
@@ -242,10 +250,13 @@ document.getElementById("save").addEventListener("click", async () => {
   if (MODE === "rollback" && !r.ok) tr.remove();
   document.getElementById("msg").textContent = "Saved";
 });
-document.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
+const onDelete = (b) => b.addEventListener("click", async () => {
   await fetch("/${id}/api/delete?mode=" + MODE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: b.dataset.n }) });
   b.closest("tr").remove();
-}));
+});
+document.querySelectorAll(".del").forEach(onDelete);
+${mode.startsWith("late") ? `// The list drawn from a fetch (late: answered a second after a delete, as a slow server or machine would).
+fetch("/${id}/api/rows").then((r) => r.json()).then((rows) => { for (const name of rows) { const tr = document.createElement("tr"); tr.innerHTML = '<td></td><td><button type="button" class="del">Delete</button></td>'; tr.firstChild.textContent = name; tr.querySelector(".del").dataset.n = name; onDelete(tr.querySelector(".del")); document.getElementById("rows").appendChild(tr); } document.body.dataset.drawn = "1"; });` : ""}
 document.getElementById("sw").addEventListener("click", async (e) => {
   const on = e.target.getAttribute("aria-checked") !== "true";
   e.target.setAttribute("aria-checked", String(on));
@@ -261,6 +272,13 @@ before(async () => {
     const [, id, , op] = u.pathname.split("/");
     const s = (state[id!] ??= { rows: [] });
     const mode = u.searchParams.get("mode") ?? "";
+    if (req.method === "GET" && op === "rows") {
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(s.rows.map((r) => r.name)));
+      }, s.deleted ? (s.rowsMs ?? 1000) : 0);
+      return;
+    }
     if (req.method === "POST") {
       let raw = "";
       req.on("data", (c) => (raw += c));
@@ -282,8 +300,9 @@ before(async () => {
           return json(200, { ok: true });
         }
         if (op === "delete") {
+          s.deleted = true;
           if (mode === "greedy") s.rows = s.rows.filter((r) => r.name !== body.name && !r.name.startsWith(String(body.name).split(" ")[0]!));
-          else if (mode !== "stuck") {
+          else if (!mode.endsWith("stuck")) {
             const i = s.rows.findIndex((r) => r.name === body.name);
             if (i >= 0) s.rows.splice(i, 1);
           }
@@ -326,12 +345,13 @@ function list(mode: string, rows: string[] = []): { id: string; url: string } {
  * Does what the run does: reads the page's plain text before each action, keeps each action, watches
  * the write requests each press causes; then proves. `steps`: what to do, in order.
  */
-async function run(goal: string, url: string, steps: ((p: Page) => Promise<ProofAct>)[], o: { draft?: string } = {}) {
+async function run(goal: string, url: string, steps: ((p: Page) => Promise<ProofAct>)[], o: { draft?: string; drawn?: boolean } = {}) {
   const context = await browser.newContext();
   try {
     const p = await context.newPage();
     if (o.draft) await context.addInitScript((d) => localStorage.setItem("draft", d), o.draft);
     await p.goto(url);
+    if (o.drawn) await p.waitForSelector("body[data-drawn]");
     const onSite = (u: string) => u.startsWith(base);
     const writes = new WriteWatch(p, onSite);
     const readings: Reading[] = [];
@@ -469,6 +489,30 @@ describe("proof: fresh navigation, on a page that ticks (a live page)", () => {
     const still = await run(`Delete the note "Leg day"`, none.url, [deleteRow("Leg day")]);
     assert.equal(still.status, "failed", still.why);
     assert.match(still.why, /still shows/);
+  });
+
+  it("TRAP a list drawn from a fetch that answers late after the delete: the row not drawn yet is no delete", async () => {
+    // However slow the machine: the fresh load is read only once the site's own fetches are answered.
+    const stuck = list("late-stuck", ["Leg day", "Arm day"]);
+    const still = await run(`Delete the note "Leg day"`, stuck.url, [deleteRow("Leg day")], { drawn: true });
+    assert.equal(still.status, "failed", still.why);
+    assert.match(still.why, /still shows/);
+    const ok = list("late-ok", ["Leg day", "Arm day"]);
+    const held = await run(`Delete the note "Leg day"`, ok.url, [deleteRow("Leg day")], { drawn: true });
+    assert.equal(held.status, "held", held.why);
+  });
+
+  it("TRAP a list fetch slower than the whole watch (4 s, watch 1.5 s): waited for, then read as for a quick one", async () => {
+    // The watch starts once the page has settled, so a slow server or a loaded machine gets the same verdict as a fast one.
+    const stuck = list("late-stuck", ["Leg day", "Arm day"]);
+    state[stuck.id]!.rowsMs = 4000;
+    const still = await run(`Delete the note "Leg day"`, stuck.url, [deleteRow("Leg day")], { drawn: true });
+    assert.equal(still.status, "failed", still.why);
+    assert.match(still.why, /still shows/);
+    const ok = list("late-ok", ["Leg day", "Arm day"]);
+    state[ok.id]!.rowsMs = 4000;
+    const held = await run(`Delete the note "Leg day"`, ok.url, [deleteRow("Leg day")], { drawn: true });
+    assert.equal(held.status, "held", held.why);
   });
 
   it("a setting turned on: held when the server kept it, failed when a reload shows it off", async () => {

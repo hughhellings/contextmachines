@@ -67,6 +67,14 @@ import { checkWebhook, hookHost, sendNotify, shouldNotify, type NotifyTest, type
 const ACCOUNT_SIGN_IN = "\u0000account";
 
 /** --cases: how many cases run at once, by default and at most. */
+/**
+ * What the saved-session line says about who can read the file. On macOS and Linux it is written 600 in a
+ * 700 folder; Windows has no file modes, and the folder's inherited permissions (other local users may
+ * read a project outside the user's profile) decide, so it never claims more there.
+ */
+export const sessionKeptNote = (platform: NodeJS.Platform = process.platform) =>
+  platform === "win32" ? "git-ignored; on Windows, who can read it is set by the folder's own permissions" : "git-ignored, only you can read it";
+const SESSION_KEPT = sessionKeptNote();
 const CASES_DEFAULT = 3;
 const CASES_MAX = 8;
 
@@ -1932,7 +1940,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   list_.log("");
   // Where to watch it: the report plays the video, so the link opens the report.
   for (const line of linkLines({ report: files.report, ...(files.video ? { video: files.video } : {}) }, shown, c, linksWanted(out))) list_.log(line);
-  if (sessionSaved) list_.log(`    ${c.dim("Signed in")}  session saved to ${shown(authPath)} ${c.dim(`(git-ignored, only you can read it) · ${use ? `tests run --as ${safe(use.account.label)} on ${safe(host)} start signed in` : `tests on ${safe(host)} now start signed in`}`)}`);
+  if (sessionSaved) list_.log(`    ${c.dim("Signed in")}  session saved to ${shown(authPath)} ${c.dim(`(${SESSION_KEPT}) · ${use ? `tests run --as ${safe(use.account.label)} on ${safe(host)} start signed in` : `tests on ${safe(host)} now start signed in`}`)}`);
   else if (setup && result.verdict === "pass") list_.log(`  ${c.bold("The sign-in passed, but its session couldn't be saved.")} ${c.dim("Run the sign-in again; if it happens again, delete the .auth folder's file for this host first.")}`);
   if (files.saved && !setup) list_.log(`    ${c.dim("Saved ")}    ${shown(files.saved)} ${c.dim(`· ${saved?.draft ? "no longer a draft, " : ""}next run replays it`)}`);
   else if (files.draft && !setup) list_.log(`    ${c.dim("Draft ")}    ${shown(files.draft)} ${c.dim("· the steps that passed are replayed next run, the rest done again against the same checks (--replan to plan afresh)")}`);

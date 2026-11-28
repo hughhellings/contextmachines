@@ -295,7 +295,7 @@ describe("a run, side by side", () => {
       const urls = result.urls as { t: number; url: string }[];
       assert.ok(urls.length >= 2 && urls[0]!.t >= 0 && urls.some((u) => /\/results\?q=turing/.test(u.url)), JSON.stringify(urls));
       // The same files as the terminal: a run folder with its report, and the pass saved as a visitor's test.
-      assert.match(String(result.saved), /tests\/127\.0\.0\.1-\d+\/search-for-turing-and-see-the-results\.json$/);
+      assert.match(String(result.saved), /tests[\\/]127\.0\.0\.1-\d+[\\/]search-for-turing-and-see-the-results\.json$/);
       const end = await ev.next((e) => e.type === "jobEnd");
       assert.equal(end.summary, "Tests 1 passed · 0 failed · 0 not sure");
       // The video, served by range so the page can seek it.
@@ -314,7 +314,9 @@ describe("a run, side by side", () => {
     const ev = listen(ui);
     try {
       assert.equal((await post(ui, "/api/run", { url: siteUrl, goal: ABOUT })).status, 202);
-      await ev.next((e) => e.type === "jobEnd");
+      const end = await ev.next((e) => e.type === "jobEnd");
+      // Not busy any more (said just after the job's end): a page opened while still busy stays on the run.
+      await ev.next((e) => e.type === "busy" && e.busy === null && ev.seen.indexOf(e) > ev.seen.indexOf(end));
     } finally {
       ev.close();
     }

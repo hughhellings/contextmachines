@@ -8,11 +8,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, win32 } from "node:path";
+import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { after, before, describe, it } from "node:test";
 import { chromium } from "playwright";
 import { savedPathFor, writeSaved } from "../packages/scanner/src/tester/cache.ts";
-import { caseLine, casesExit, parseCases, parseOnly, pickCases, runCases, runCasesCommand, runFromJson, scorecard, scoreRun, type Case, type CaseRun } from "./cases.ts";
+import { caseLine, casesExit, hrefFrom, parseCases, parseOnly, pickCases, runCases, runCasesCommand, runFromJson, scorecard, scoreRun, type Case, type CaseRun } from "./cases.ts";
 import { runTestCommand, TEST_OPTIONS } from "./test-command.ts";
 import { colors } from "./term.ts";
 
@@ -29,7 +31,7 @@ const THREE: Case[] = [
 const VERDICTS: Record<number, CaseRun> = { 1: { verdict: "pass", report: "/r/1/report.html" }, 2: { verdict: "fail", report: "/r/2/report.html" }, 3: { verdict: "pass", report: "/r/3/report.html", video: "/r/3/video.webm" } };
 
 /** Runs the command's own part with a fake runner, stdout and stderr caught. */
-async function command(o: { file: string; out: string; set?: string; only?: number[]; json?: boolean; runOne?: (c: Case) => Promise<CaseRun> }): Promise<{ code: number; stdout: string; stderr: string; usage: string[] }> {
+async function command(o: { file: string; out: string; set?: string; only?: number[]; json?: boolean; runOne?: (c: Case) => Promise<CaseRun> }): Promise<{ code: number; stdout: string; stderr: string; raw: { stdout: string; stderr: string }; usage: string[] }> {
   const said = { stdout: "", stderr: "" };
   const w = { out: process.stdout.write.bind(process.stdout), err: process.stderr.write.bind(process.stderr) };
   process.stdout.write = ((s: string) => ((said.stdout += s), true)) as typeof process.stdout.write;
@@ -37,7 +39,8 @@ async function command(o: { file: string; out: string; set?: string; only?: numb
   const usage: string[] = [];
   try {
     const code = await runCasesCommand({ file: o.file, out: o.out, parallel: 2, ...(o.set ? { set: o.set } : {}), ...(o.only ? { only: o.only } : {}), save: false, json: o.json ?? false, pass: [], usage: (s) => (usage.push(s), 2), runOne: o.runOne ?? (async (c) => VERDICTS[c.n]!) });
-    return { code, ...said, usage };
+    // As it reads on screen: CI turns colour on (term.ts colorWanted), and the words are what's checked.
+    return { code, stdout: stripVTControlCharacters(said.stdout), stderr: stripVTControlCharacters(said.stderr), raw: said, usage };
   } finally {
     process.stdout.write = w.out;
     process.stderr.write = w.err;
@@ -92,7 +95,7 @@ describe("scoring", () => {
   });
   it("the child's --json answer: a verdict and its files; a site that didn't answer apart from other errors; a usage error stops the rest", () => {
     const ran = runFromJson(JSON.stringify({ ok: true, exit: 0, verdict: "pass", files: { report: "cm/runs/x/report.html", video: "/abs/video.webm" } }), 0, "", "/home");
-    assert.deepEqual(ran, { verdict: "pass", report: "/home/cm/runs/x/report.html", video: "/abs/video.webm" });
+    assert.deepEqual(ran, { verdict: "pass", report: resolve("/home", "cm", "runs", "x", "report.html"), video: "/abs/video.webm" });
     const down = runFromJson(JSON.stringify({ ok: false, exit: 3, error: "Couldn't run the test: nothing is answering at 127.0.0.1:9: is the app running?" }), 3, "", "/");
     assert.equal(down.down, true);
     assert.equal(down.verdict, undefined);
@@ -155,6 +158,14 @@ describe("the scorecard (a 3-case file: right PASS, right FAIL, wrong PASS trap)
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 
+  it("a scorecard link: relative inside its folder, a file:/// address outside, with the drive on Windows", () => {
+    assert.equal(hrefFrom("/out", "/out/runs/a b/report.html"), "runs/a%20b/report.html");
+    assert.equal(hrefFrom("/out", "/r/3/report.html"), pathToFileURL(resolve("/r/3/report.html")).href);
+    assert.equal(hrefFrom("/out", "/out2/report.html"), pathToFileURL(resolve("/out2/report.html")).href);
+    assert.equal(hrefFrom("D:\\out", "D:\\out\\runs\\x\\report.html", win32), "runs/x/report.html");
+    assert.equal(hrefFrom("D:\\out", "D:\\runs\\x\\report.html", win32), "file:///D:/runs/x/report.html");
+    assert.equal(hrefFrom("D:\\out", "C:\\a b\\video.webm", win32), "file:///C:/a%20b/video.webm");
+  });
   it("counts, exit 2, and writes scorecard.json and scorecard.html", async () => {
     const out = join(dir, "out");
     const r = await command({ file, out });
@@ -174,8 +185,10 @@ describe("the scorecard (a 3-case file: right PASS, right FAIL, wrong PASS trap)
     const html = readFileSync(join(out, "scorecard.html"), "utf8");
     assert.match(html, /2\/3 right \(66\.7%\)/);
     assert.match(html, /1 wrong PASS</);
-    assert.match(html, /href="file:\/\/\/r\/3\/report\.html">report<\/a>/);
-    assert.match(html, /href="file:\/\/\/r\/3\/video\.webm">video<\/a>/);
+    // A proper file:/// address: file:///r/3/report.html, or file:///D:/r/3/report.html on Windows.
+    assert.ok(html.includes(`href="${pathToFileURL(resolve("/r/3/report.html")).href}">report</a>`), html);
+    assert.ok(html.includes(`href="${pathToFileURL(resolve("/r/3/video.webm")).href}">video</a>`), html);
+    assert.match(html, /href="file:\/\/\/[^"]*r\/3\/report\.html">report<\/a>/);
     assert.match(html, /<tr class="wrongpass">/);
     // Said live, one line a case, then the scorecard with the misses and their reports, and where the files are.
     assert.match(r.stdout, /^✓ +1 {2}right {2}PASS/m);
@@ -189,7 +202,8 @@ describe("the scorecard (a 3-case file: right PASS, right FAIL, wrong PASS trap)
   it("--json prints the scorecard on stdout, the lines on stderr", async () => {
     const r = await command({ file, out: join(dir, "json"), json: true });
     assert.equal(r.code, 2);
-    const card = JSON.parse(r.stdout);
+    assert.doesNotMatch(r.raw.stdout, /\x1b/, "--json stdout is plain JSON, colour or not");
+    const card = JSON.parse(r.raw.stdout);
     assert.equal(card.wrongPass, 1);
     assert.equal(card.files.json, join(dir, "json", "scorecard.json"));
     assert.match(r.stderr, /WRONG PASS/);

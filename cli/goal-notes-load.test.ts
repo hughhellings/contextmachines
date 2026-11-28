@@ -198,7 +198,7 @@ describe("2. notes belong to one site", () => {
     assert.equal(notesForSite(out, { url: "http://localhost:5173/expenses", ...home }).notes, EXPENSE_NOTE);
     const away = notesForSite(out, { url: "https://site.com/", ...home });
     assert.equal(away.notes, "");
-    assert.match(away.skipped ?? "", /weren't used for site\.com: they're for localhost:5173\. Notes for site\.com go in .*sites\/site\.com\/context\.md/);
+    assert.match(away.skipped ?? "", /weren't used for site\.com: they're for localhost:5173\. Notes for site\.com go in .*sites[\\/]site\.com[\\/]context\.md/);
     // No saved address: the old file belongs to no site this run can claim.
     const none = notesForSite(out, { url: "https://site.com/", home: [] });
     assert.equal(none.notes, "");
@@ -235,7 +235,7 @@ describe("2. notes belong to one site", () => {
     assert.equal(siteNotesFor(out).notes, EXPENSE_NOTE);
     mkdirSync(join(out, "sites", "site.com"), { recursive: true });
     writeFileSync(join(out, "sites", "site.com", "context.md"), "password: hunter2\n");
-    assert.match(siteNotesFor(out, undefined, [], { url: "https://site.com/", home: [] }).problem ?? "", /password, key or token.*sites\/site\.com\/context\.md/);
+    assert.match(siteNotesFor(out, undefined, [], { url: "https://site.com/", home: [] }).problem ?? "", /password, key or token.*sites[\\/]site\.com[\\/]context\.md/);
   });
   it("the command line says the other site's notes weren't used, and where this site's go", async () => {
     const d = tmp();
@@ -255,10 +255,10 @@ describe("2b. the notes hint names the file this site's notes are read from", ()
   it("context.md at the project's own address; sites/<host>/context.md anywhere else", () => {
     const out = join(tmp(), "contextmachines");
     const home = ["http://localhost:5173"];
-    assert.match(notesPathForSite(out, { url: "http://localhost:5173/expenses", home }), /contextmachines\/context\.md$/);
-    assert.match(notesPathForSite(out, { url: "https://site.com/x", home }), /contextmachines\/sites\/site\.com\/context\.md$/);
-    assert.match(notesPathForSite(out, { url: "https://site.com/", home: [] }), /sites\/site\.com\/context\.md$/);
-    assert.match(notesPathForSite(out, { url: "https://preview.example.app/", home, homeByIdentity: true }), /contextmachines\/context\.md$/);
+    assert.match(notesPathForSite(out, { url: "http://localhost:5173/expenses", home }), /contextmachines[\\/]context\.md$/);
+    assert.match(notesPathForSite(out, { url: "https://site.com/x", home }), /contextmachines[\\/]sites[\\/]site\.com[\\/]context\.md$/);
+    assert.match(notesPathForSite(out, { url: "https://site.com/", home: [] }), /sites[\\/]site\.com[\\/]context\.md$/);
+    assert.match(notesPathForSite(out, { url: "https://preview.example.app/", home, homeByIdentity: true }), /contextmachines[\\/]context\.md$/);
     // What the hint names is read on that site: a rule written there reaches the next run.
     const away = { url: "https://site.com/", home };
     writeHostNotes(out, away.url, "The Save button is under More.");

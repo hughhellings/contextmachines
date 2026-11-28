@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ import { leakHits } from "./leak.ts";
 import { serveMcp, type ChildLike } from "./mcp.ts";
 import { accountFor, ensureSession, signInByHand, siteAccessFor } from "./signin.ts";
 import { startUi } from "./ui-server.ts";
+import { assertMode } from "./bench/modes.ts";
 
 const temps: string[] = [];
 const temp = (prefix = "cm-signin-ok-") => {
@@ -76,8 +77,8 @@ describe("the acknowledgement: kept apart, never 'mine'", () => {
     assert.equal(isMine(out, "127.0.0.1:4555"), false, "the acknowledgement does not make isMine true");
     assert.equal("127.0.0.1:4555" in ownedHosts(out), false);
     assert.equal(signInAllowed(out, "127.0.0.1:4556"), false, "exact host, port included");
-    assert.equal(statSync(signInOkPathFor(out)).mode & 0o777, 0o600);
-    assert.equal(statSync(join(out, ".auth")).mode & 0o777, 0o700);
+    assertMode(signInOkPathFor(out), 0o600);
+    assertMode(join(out, ".auth"), 0o700);
     // A host marked mine may sign in too, with nothing said.
     markMine(out, "localhost:3000");
     assert.equal(signInAllowed(out, "localhost:3000"), true);

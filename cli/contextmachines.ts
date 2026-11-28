@@ -43,6 +43,7 @@ import { DOCTOR_ABOUT, DOCTOR_EXIT_MEANINGS } from "./doctor.ts";
 import { LIVE_MIN_COLUMNS, liveWanted, MOST_WIDTH, PARTS, RunScreen, type Group, type StepEnd } from "./run-screen.ts";
 import { AGENT_NAMES, agentHere, agentLaunch, clipboardFor, copyText, endMenu, fixPrompt, menuKeys, menuLine, onPath, openerFor, openFile, startAgent } from "./hand-off.ts";
 import { ask, colors, colorWanted, columnsOf, confirm, ignoreBrokenPipes, inForeground, keyWanted, linked, linksWanted, padTo, rule, safe, seconds, suggest, visibleWidth, waitForKey, wrapItems, wrapTo, type Colors } from "./term.ts";
+import { homeShort as homeOf } from "./where.ts";
 
 ignoreBrokenPipes();
 
@@ -929,10 +930,7 @@ const noCodeHere = !hasAppCode(codeRoot);
 let servedElsewhere: string | undefined;
 if (local) servedElsewhere = servedFromElsewhere(Number(start.port || 80), process.cwd(), await listeners().catch(() => []));
 /** A folder as the person knows it: their home folder as ~. */
-const homeShort = (path: string) => {
-  const home = homedir();
-  return home && (path === home || path.startsWith(`${home}${sep}`)) ? `~${path.slice(home.length)}` : path;
-};
+const homeShort = (path: string) => homeOf(path, homedir());
 /** Said at the first screen, once the address has answered: an address that doesn't answer is the thing to say first. */
 let codeWarned = false;
 const warnAboutCode = () => {

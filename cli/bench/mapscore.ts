@@ -32,6 +32,7 @@
  * entry that names no control then meets only a pattern that names none.
  */
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 /** One map entry, whatever crawler wrote it. A missing field is undecidable for that check. */
 export interface MapEntry {
@@ -368,7 +369,7 @@ export function formatScore(s: Score): string {
 }
 
 // node cli/bench/mapscore.ts <map.json> <truth.json> [--twin t] [--skin s] [--lenient] [--json]
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const opt = (k: string) => {
     const i = args.indexOf(`--${k}`);

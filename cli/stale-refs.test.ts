@@ -96,7 +96,8 @@ describe("a frame the page writes is the page's own", () => {
 // ---------------------------------------------------------------------------------------------
 // Through the run, on our own pages.
 
-const ROTATE = (button: string, decoy: string, done: string) => `<!doctype html><html><body>
+/** Rows in an order that changes: every 400 ms by a timer, or (auto false) only when the test calls redraw(). */
+const ROTATE = (button: string, decoy: string, done: string, auto = true) => `<!doctype html><html><body>
 <h1>Rows</h1><p id="p">Progress: 0 / 3</p><div id="list"></div><p id="msg"></p>
 <script>
 let gen = 0, progress = 0;
@@ -119,11 +120,12 @@ function draw() {
   }
 }
 draw();
-setInterval(() => { gen++; draw(); }, 400);
+window.redraw = () => { gen++; draw(); };
+${auto ? "setInterval(window.redraw, 400);" : ""}
 </script></body></html>`;
 
-/** One record shown at a time, a new one every 400 ms, with its own Approve button. */
-const RECORDS = `<!doctype html><html><body><h1>Queue</h1><div id="r"></div><p id="msg"></p>
+/** One record shown at a time, a new one every 400 ms (or, auto false, when the test calls redraw()), with its own Approve button. */
+const RECORDS_PAGE = (auto = true) => `<!doctype html><html><body><h1>Queue</h1><div id="r"></div><p id="msg"></p>
 <script>
 let n = 1;
 function draw() {
@@ -138,8 +140,10 @@ function draw() {
   r.append(name, b);
 }
 draw();
-setInterval(() => { n++; draw(); }, 400);
+window.redraw = () => { n++; draw(); };
+${auto ? "setInterval(window.redraw, 400);" : ""}
 </script></body></html>`;
+const RECORDS = RECORDS_PAGE();
 
 const FRAMES = `<!doctype html><html><body><h1>Coupon</h1>
 <iframe id="a" srcdoc="<p>Your code: OAK-77</p>"></iframe>
@@ -153,7 +157,7 @@ const PLAIN = `<!doctype html><html><body><h1>Form</h1><button onclick="document
 /** A list scrolled inside the page: what is on screen moves, the page holds the same. */
 const SCROLLER = `<!doctype html><html><body><h1>Terms</h1><div id="box" style="height:200px;overflow:auto;border:1px solid">${Array.from({ length: 40 }, (_, k) => `<p>Clause ${k + 1}</p>`).join("")}<button onclick="document.getElementById('m').textContent='Terms accepted'">Accept</button></div><p id="m"></p></body></html>`;
 
-const PAGES: Record<string, string> = { "/rotate": ROTATE("Tap me", "Decoy", "All three"), "/rotate-delete": ROTATE("Delete", "Keep", "Deleted three"), "/records": RECORDS, "/frames": FRAMES, "/plain": PLAIN, "/scroller": SCROLLER };
+const PAGES: Record<string, string> = { "/rotate": ROTATE("Tap me", "Decoy", "All three"), "/rotate-once": ROTATE("Tap me", "Decoy", "All three", false), "/rotate-run": ROTATE("Tap me", "Decoy", "All three", false), "/rotate-delete": ROTATE("Delete", "Keep", "Deleted three"), "/rotate-delete-once": ROTATE("Delete", "Keep", "Deleted three", false), "/records": RECORDS, "/records-once": RECORDS_PAGE(false), "/frames": FRAMES, "/plain": PLAIN, "/scroller": SCROLLER };
 
 let browser: Browser;
 let server: Server;
@@ -219,13 +223,27 @@ const why = (r: Awaited<ReturnType<typeof run>>) => JSON.stringify(r.result.step
 describe("through the run", { concurrency: 3 }, () => {
   it("a list rebuilt in another order between the look and the press: the one 'Tap me' is pressed where it is now, 3 times", async () => {
     const goal = "click the Tap me button 3 times";
-    // As the AI does: press it again until the page says it is done (a press can still race a redraw, and is said so).
-    const untilDone: Move = (i) => (/All three/.test(i.snapshot) ? { type: "done" } : lateClick("button", "Tap me")(i));
-    const brain = scripted([step("Click Tap me 3 times", { kind: "text_visible", text: "All three" })], { 1: Array.from({ length: 8 }, () => untilDone) });
-    const r = await run("/rotate", goal, brain);
+    // As the AI does: press it again until the page says it is done. Between each look and its press the list is
+    // drawn once more in another order (the run's own page is told to, so no machine is too slow to race a timer).
+    // Its own address, opened by no other test here, so the page found is the run's and no other test's.
+    const page = () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url() === `${base}/rotate-run`);
+    let stale = 0;
+    const redrawnClick: Move = async (i) => {
+      if (/All three/.test(i.snapshot)) return { type: "done" };
+      const ref = refOf(i.snapshot, "button", "Tap me");
+      const at = page();
+      assert.ok(at, "the run's page is open");
+      await at.evaluate("redraw()");
+      // The ref the press is given is stale on the run's own page: the press can only land through a refind.
+      if ((await at.locator(`aria-ref=${ref}`).count()) === 0) stale++;
+      return { type: "click", ref };
+    };
+    const brain = scripted([step("Click Tap me 3 times", { kind: "text_visible", text: "All three" })], { 1: Array.from({ length: 8 }, () => redrawnClick) });
+    const r = await run("/rotate-run", goal, brain);
     assert.equal(r.result.verdict, "pass", why(r));
     const landed = r.result.steps[0]!.actions.filter((a) => !a.error).length;
     assert.equal(landed, 3, "three presses landed, on Tap me (a decoy would have reset the count)");
+    assert.ok(stale >= 3, `every press was given a ref drawn away since the look (${stale} stale of ${landed} landed)`);
   });
 
   it("trap: refind by the look finds a moved 'Tap me', never a moved delete-like button, never a record drawn in another's place", async () => {
@@ -237,16 +255,17 @@ describe("through the run", { concurrency: 3 }, () => {
         const look = await observe(page);
         const t = [...look.refs.values()].find((x) => x.role === "button" && x.name === name)!;
         assert.ok(t, `${name} is numbered`);
-        await page.waitForTimeout(500);
+        // Drawn again once between the look and the refind, by the test (no timer to race on a slow machine).
+        await page.evaluate("redraw()");
         assert.equal(await page.locator(`aria-ref=${t.ref}`).count(), 0, "drawn again since the look");
         return Boolean(await refind(page, { ...t, look: look.keys }));
       } finally {
         await page.close();
       }
     };
-    assert.equal(await found("/rotate", "Tap me"), true);
-    assert.equal(await found("/rotate-delete", "Delete"), false, "a delete-like control needs the same row");
-    assert.equal(await found("/records", "Approve"), false, "another record: not the look");
+    assert.equal(await found("/rotate-once", "Tap me"), true);
+    assert.equal(await found("/rotate-delete-once", "Delete"), false, "a delete-like control needs the same row");
+    assert.equal(await found("/records-once", "Approve"), false, "another record: not the look");
   });
 
   it("trap: another record drawn in the old one's place: its Approve is never pressed", async () => {

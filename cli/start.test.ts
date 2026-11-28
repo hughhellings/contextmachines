@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -288,7 +288,7 @@ describe("the guided start", () => {
     it("after a yes, written from the shipped template", async () => {
       const r = await start([[/What's your site\?/, [..."example.org", ENTER]], [/Which AI/, [ENTER]], [/Pick some/, [ENTER]], [/Add a GitHub workflow/, ["y"]]], {}, dir);
       assert.match(readFileSync(join(dir, WORKFLOW_PATH), "utf8"), /url: https:\/\/example\.org/);
-      assert.match(r.out, /│ {2}Wrote \.github\/workflows\/contextmachines\.yml\. Commit it with contextmachines\/tests\//);
+      assert.match(r.out, /│ {2}Wrote \.github[\\/]workflows[\\/]contextmachines\.yml\. Commit it with contextmachines\/tests\//);
       assert.doesNotMatch(r.out, /fill in the step/);
     });
     it("ends with one next step: init in a project that isn't set up, a run again in one that is", async () => {
@@ -343,6 +343,12 @@ describe("its pieces", () => {
     const entry: TaskEntry = { task: TASKS[0]!, n: 1, ms: 1, report: "/w/r.html", result: result("not_sure") };
     const lines = resultLines(entry, colors(false), 80, { file: (p) => `file://${p}` }, "/w");
     assert.ok(lines.at(-1)!.includes("\x1b]8;;file:///w/r.html\x1b\\r.html"));
+  });
+  it("a report outside this folder shows its whole path, a look-alike sibling folder too", () => {
+    const at = (report: string) => resultLines({ task: TASKS[0]!, n: 1, ms: 1, report, result: result("not_sure") }, colors(false), 200, undefined, resolve("/w")).at(-1)!;
+    assert.ok(at(resolve("/w", "sub", "r.html")).endsWith(join("sub", "r.html")) && !at(resolve("/w", "sub", "r.html")).includes(resolve("/w")));
+    assert.ok(at(resolve("/wx", "r.html")).endsWith(resolve("/wx", "r.html")));
+    assert.ok(at(resolve("/r.html")).endsWith(resolve("/r.html")));
   });
   it("why a task didn't pass, plainly", () => {
     assert.equal(whyNot({ notRun: "a bot check stopped the first task" }), "Not run: a bot check stopped the first task.");

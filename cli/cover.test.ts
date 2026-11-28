@@ -74,7 +74,7 @@ async function cardsIn(page: Page, jpegs: string[]): Promise<boolean[]> {
 }
 
 /** The video read frame by frame (every `step` s) in a page: whether each is the card, and how long it is. */
-async function videoCards(file: string, step = 0.04): Promise<{ cards: boolean[]; seconds: number }> {
+async function videoCards(file: string, step = 0.04): Promise<{ cards: boolean[]; seconds: number; first: number[] }> {
   const page = await browser.newPage();
   try {
     const webm = readFileSync(file).toString("base64");
@@ -98,17 +98,19 @@ async function videoCards(file: string, step = 0.04): Promise<{ cards: boolean[]
       c.height = v.videoHeight;
       const g = c.getContext("2d", { willReadFrequently: true })!;
       const cards: boolean[] = [];
+      let first: number[] = [];
       for (let t = 0; t < seconds; t += every) {
         v.currentTime = t;
         await new Promise((ok) => (v.onseeked = ok));
         g.drawImage(v, 0, 0);
+        if (t === 0) first = [...g.getImageData(4, 4, 1, 1).data.slice(0, 3)];
         const at = [[4, 4], [c.width - 5, 4], [4, c.height - 5], [c.width - 5, c.height - 5]];
         cards.push(at.every(([x, y]) => {
           const d = g.getImageData(x!, y!, 1, 1).data;
           return Math.abs(d[0]! - rgb[0]) < 14 && Math.abs(d[1]! - rgb[1]) < 14 && Math.abs(d[2]! - rgb[2]) < 14;
         }));
       }
-      return { cards, seconds };
+      return { cards, seconds, first };
     }, [webm, step, RGB] as const);
   } finally {
     await page.close();
@@ -414,7 +416,7 @@ describe("the leak gate: a signed-in run that types the username, the password a
     }
     // 6. The video: it opens on the "Signed in as" card, and no card after it: the typing is shown, as dots.
     const v = await videoCards(join(dir, "run.webm"));
-    assert.equal(v.cards[0], true, "the video opens on the signed-in card");
+    assert.equal(v.cards[0], true, `the video opens on the signed-in card (its first frame's corner is rgb(${v.first.join(", ")}))`);
     assert.equal(stretches(v.cards), 1, `card stretches in the video: ${stretches(v.cards)} over ${v.seconds.toFixed(1)} s`);
     // 7. The leak check over the run folder (written as the app writes it) and its export.
     writeRun(join(dir, ".."), dir, r, { tokens: "no AI", totals: undefined });
