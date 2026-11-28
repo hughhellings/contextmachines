@@ -22,11 +22,11 @@ A wrong PASS (saying something works when it doesn't) is the number that must st
 
 ### Start here
 
-- **A guided start.** `npx contextmachines` asks for your site and which AI runs the tests, suggests a few things a visitor can do there, and runs the ones you pick. Each one that passes is saved.
+- **A guided setup.** `npx contextmachines init` asks for your site and which AI runs the tests, suggests a few things a visitor can do there, and runs the ones you pick. Each one that passes is saved. Last, one yes sets the project up for your coding agent. `npx contextmachines start` (or plain `npx contextmachines`) is the same without that step.
 - **Write your own test there.** The last line of the list takes up to five goals in your own words.
 - **A workflow, on a yes.** Once a test is saved, in a git folder, it offers to add `.github/workflows/contextmachines.yml`.
 - **`doctor`** checks this machine is ready (Node, the browser, an AI, where results go), with the one thing to do for anything missing. It never prints a key.
-- **`init`** sets up your app's folder: the address, the AI, and your coding agents. It shows every file it will touch and asks first.
+- **`init --yes`** sets up your app's folder without asking or running tests: the address, the AI, and your coding agents. Without `--yes` off a terminal, it says to add it.
 - **Your plan, not a key.** A signed-in Claude Code or Codex is used first, with no key and no separate bill: it runs on your plan. API keys for Anthropic, OpenAI, Gemini, Vercel AI Gateway and OpenRouter, any OpenAI-compatible server, and Ollama on your machine work too.
 - **The first run just works.** `test`, `ui`, `learn` and `accounts setup` offer the one-time browser download at a terminal.
 - **Short help.** `npx contextmachines --help` fits on one screen; `help <command>` has each command's options and exit codes.

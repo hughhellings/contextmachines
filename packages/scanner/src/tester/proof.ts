@@ -499,6 +499,12 @@ export interface Measured {
   boxes?: Record<string, string>;
   /** The toggle's state, when one was looked for and found. */
   state?: boolean;
+  /**
+   * Read while the page was still loading what it shows (one of the site's own documents, scripts or
+   * fetches not yet answered, or answered under SETTLE_QUIET_MS ago): a value missing then may only be
+   * not drawn yet, so it never proves a delete.
+   */
+  unsettled?: true;
 }
 
 /** The write requests the press caused, read as support: "" when one succeeded, the failure when all failed. */
@@ -650,6 +656,11 @@ export function judgeProof(
         const was = b?.get(v);
         seen.push({ value: v, url: m.url, ...(was !== undefined ? { before: was } : {}), after });
         if (was === undefined || was < 1) continue;
+        // Still loading when read (freshLook settle): a value not drawn yet is no delete.
+        if (m.unsettled && after < was) {
+          worst ??= `after a fresh load of ${pathOf(m.url)}, the page was still loading what it shows, so whether "${v}" went can't be told`;
+          continue;
+        }
         if (after === was - 1) return heldUnless(support, { status: "held", kind: "gone", strength: "strong", why: `after a fresh load of ${pathOf(m.url)}, "${v}" shows ${plural(after)}, one fewer than before the delete (${was})`, seen, ...requests });
         const row = goneByRow(v, was, after, o.bareBefore && pageIn(o.bareBefore, m.url)?.get(v), m.bare?.[v]);
         if (row) return heldUnless(support, { status: "held", kind: "gone", strength: "strong", why: `after a fresh load of ${pathOf(m.url)}, ${row}`, seen, ...requests });
@@ -985,7 +996,20 @@ export interface FreshOptions {
   /** Fresh loads of the first page in all, and the pause between them (a slow save), ms. */
   tries?: number;
   retryMs?: number;
+  /** Count a reading only once the page's own loading is done (freshLook): set for a delete, where a value's absence is the proof. */
+  settle?: boolean;
 }
+
+/** How long the site's own loading must have been quiet before an absence read on a page opened again counts, ms. */
+export const SETTLE_QUIET_MS = 300;
+/**
+ * How long a page opened again may take to settle before its watch starts, ms: a slow list fetch (a
+ * loaded machine, a slow site) is waited for, and the watch begins only once it has landed. A page
+ * still loading at the end of this is read as still loading (never held).
+ */
+export const SETTLE_CAP_MS = 15_000;
+/** The loads that can bring what a page shows: its documents, scripts and fetches (never images, fonts, styles or streams). */
+const SHOWING_LOADS = new Set(["document", "script", "xhr", "fetch"]);
 
 /**
  * One page opened again in a fresh context and read until `enough` says so or the watch ends: the
@@ -1049,6 +1073,18 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
     await seeShadowRoots(ctx);
     const page = await ctx.newPage();
     page.on("dialog", (d) => void d.dismiss().catch(() => {}));
+    // The site's own loads still unanswered: a list drawn from a fetch shows nothing until it lands, however slow the machine.
+    const loading = new Set<import("playwright").Request>();
+    let quietSince = Date.now();
+    page.on("request", (r) => {
+      if (SHOWING_LOADS.has(r.resourceType()) && o.onSite(r.url())) loading.add(r);
+    });
+    const answered = (r: import("playwright").Request) => {
+      if (loading.delete(r) && !loading.size) quietSince = Date.now();
+    };
+    page.on("requestfinished", answered);
+    page.on("requestfailed", answered);
+    const settled = () => !o.settle || (loading.size === 0 && Date.now() - quietSince >= SETTLE_QUIET_MS);
     await page.route("**/*", (route) => {
       const r = route.request();
       if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
@@ -1062,6 +1098,7 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
     let runPrint: string | null | undefined;
     for (let attempt = 0; attempt < o.tries; attempt++) {
       if (attempt) await page.waitForTimeout(o.retryMs ?? 1500);
+      loading.clear();
       const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 }).catch((e: unknown) => e as Error);
       if (res instanceof Error) {
         last = { unmeasured: `it couldn't be opened again (${res.message.split("\n")[0]})` };
@@ -1075,7 +1112,12 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
         last = { unmeasured: "it went off the site when opened again" };
         continue;
       }
-      const until = Date.now() + (o.watchMs ?? 2500);
+      const watch = o.watchMs ?? 2500;
+      let until = Date.now() + watch;
+      // A delete's reading counts only once settled: until the page's own loading is done the deadline is
+      // the settle cap, and the watch starts from the first settled reading, so a slow fetch never eats it.
+      const settleUntil = Date.now() + SETTLE_CAP_MS;
+      let settledOnce = !o.settle;
       // A page that shows its sign-in form while it checks the session (then moves on) is waited out.
       const signInUntil = Date.now() + SIGN_IN_GRACE_MS;
       for (;;) {
@@ -1093,6 +1135,7 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
           last = { unmeasured: "opened again, it asked to sign in" };
           break;
         }
+        const calm = settled();
         const text = await readPlain(page);
         const counts = Object.fromEntries(values.map((v) => [v, countIn(text, v)]));
         const st = toggle ? await stateOf(page, toggle) : undefined;
@@ -1102,11 +1145,15 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
         const boxes = Object.fromEntries(inBoxes.flatMap(([v, f]) => (f.box ? [[v, f.box]] : [])));
         const bareText = values.length ? await readBare(page) : "";
         const bare = Object.fromEntries(values.map((v) => [v, countIn(bareText, v)]));
-        const m: Measured = { url: urlKey(page.url()), counts, ...(values.length ? { bare } : {}), ...(st !== undefined ? { state: st } : {}), ...(values.length ? { fields } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(stored.length ? { stored } : {}) };
+        const m: Measured = { url: urlKey(page.url()), counts, ...(values.length ? { bare } : {}), ...(st !== undefined ? { state: st } : {}), ...(values.length ? { fields } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(stored.length ? { stored } : {}), ...(calm && settled() ? {} : { unsettled: true as const }) };
         last = m;
         // Only the run's own values are compared: a live page's ticking never decides anything.
-        if (enough(m)) return m;
-        if (Date.now() >= until) break;
+        if (!m.unsettled && enough(m)) return m;
+        if (!settledOnce && !m.unsettled) {
+          settledOnce = true;
+          until = Date.now() + watch;
+        }
+        if (Date.now() >= (settledOnce ? until : settleUntil)) break;
         await page.waitForTimeout(300);
       }
     }
@@ -1381,7 +1428,7 @@ async function proveWriteAs(o: ProveOptions, plan: ProofPlan): Promise<WriteProo
     // A slow save is waited for (a second fresh load) only where the page can tell, and only on a page
     // the run read before the save: a page first reached after a press is loaded once, never twice.
     const tells = (i === 0 || telling.includes(url)) && before.has(url);
-    const m = await freshLook(url, values, plan.kind === "toggle" ? plan.name : undefined, enough, { ...o, tries: tells ? (o.tries ?? 2) : 1, watchMs: tells ? (o.watchMs ?? 2000) : Math.min(o.watchMs ?? 2000, 1200) }).catch((e: unknown) => ({ unmeasured: e instanceof Error ? e.message.split("\n")[0]! : String(e) }));
+    const m = await freshLook(url, values, plan.kind === "toggle" ? plan.name : undefined, enough, { ...o, ...(plan.kind === "gone" ? { settle: true } : {}), tries: tells ? (o.tries ?? 2) : 1, watchMs: tells ? (o.watchMs ?? 2000) : Math.min(o.watchMs ?? 2000, 1200) }).catch((e: unknown) => ({ unmeasured: e instanceof Error ? e.message.split("\n")[0]! : String(e) }));
     if ("unmeasured" in m) {
       unmeasured.push(`${pathOf(url)}: ${m.unmeasured}`);
       continue;

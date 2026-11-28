@@ -638,7 +638,7 @@ process.exit(failed ? 1 : 0);
     const root = mkdtempSync(join(dir, "empty-"));
     const r = await action({ GITHUB_WORKSPACE: root });
     assert.equal(r.status, 2);
-    assert.match(r.stdout, /::error::Context Machines: there are no saved tests in .*contextmachines\/tests\. Run `npx contextmachines test/);
+    assert.match(r.stdout, /::error::Context Machines: there are no saved tests in .*contextmachines[\\/]tests\. Run `npx contextmachines test/);
   });
   it("still refuses a missing url when learning", async () => {
     const r = await action({ INPUT_TESTS: "false", GITHUB_WORKSPACE: dir });

@@ -190,6 +190,7 @@ It holds no key or password, so it's safe to commit. `learn` uses it for whateve
 | `CONTEXTMACHINES_UNATTENDED=1` | Run as in CI or a schedule (as `CI` does): an AI billed per token then needs a cap |
 | `CONTEXTMACHINES_DEBUG=1` | Print the full error when something unexpected stops it |
 | `CONTEXTMACHINES_NO_PROMPT=1` | No menu at the end of `learn`, as `--no-prompt` |
+| `CONTEXTMACHINES_NO_INTRO=1` | No name drawn at the top of the guided start (the big mark or, in a small window, the one-line sweep) |
 | `NO_COLOR=1` | Turn colour off |
 
 The AI's keys and addresses (`ANTHROPIC_API_KEY`, `OPENAI_BASE_URL`, `OLLAMA_HOST` and the rest) are in [Bring your own AI](#bring-your-own-ai).
@@ -207,7 +208,7 @@ npx contextmachines init
 npx contextmachines doctor
 ```
 
-`init` sets up your app's folder: it finds your app and where it runs, asks which AI to use, and offers to set up your coding agents, with the MCP server (`npx contextmachines mcp`) for Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`) and Codex (`.codex/config.toml`), and a skill file that tells them how to test with it. It shows every file it will touch and asks before writing any. `doctor` checks that this machine is ready, without starting anything: Node, the browser, an AI, and where results will go, with what to do for anything missing.
+In a terminal, `init` is the guided setup: your site, your AI and your first tests (the [guided start](test.md#the-guided-start)), then one yes to set up your coding agents. With `--yes` or `--url`, or with no terminal, in CI or from a coding agent, it sets up your app's folder without running tests: it finds your app and where it runs, asks which AI to use, and offers to set up your coding agents, with the MCP server (`npx contextmachines mcp`) for Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`) and Codex (`.codex/config.toml`), and a skill file that tells them how to test with it. It shows every file it will touch and asks before writing any. `doctor` checks that this machine is ready, without starting anything: Node, the browser, an AI, and where results will go, with what to do for anything missing.
 
 - **`init`** saves your answers in `contextmachines.config.json`, which holds no key or password, so it's safe to commit ([the config file](#the-config-file)). `init --yes --url <address>` takes the defaults without asking, for scripts.
 - **`doctor`** prints one ✓ or ✗ line for each check, with what to do. It never prints a key, only the name of the setting that holds one.

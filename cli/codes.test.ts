@@ -3,7 +3,7 @@
 // Offline: the local auth fixture, a scripted brain, a file store. No real service, no network.
 //   node --test cli/codes.test.ts
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -23,6 +23,7 @@ import { startAuthSite, type AuthSite } from "./bench/auth-site.ts";
 import { placesIn } from "./leak.ts";
 import { actQuestion } from "./test-command.ts";
 import { accountFor, ensureSession } from "./signin.ts";
+import { assertMode } from "./bench/modes.ts";
 
 const temp = (p = "cm-codes-") => mkdtempSync(join(tmpdir(), p));
 
@@ -476,7 +477,7 @@ describe("code and link tasks, with a scripted brain", () => {
         assert.equal(row.created, 2, "one audit line per sign-up");
         const created = createdAccounts(join(row.runDir, "contextmachines"));
         assert.ok(created.every((c) => c.status === "left" && /@example\.test$/.test(c.address) && c.passed));
-        assert.equal(statSync(join(row.runDir, "contextmachines", ".auth", "created.jsonl")).mode & 0o777, 0o600);
+        assertMode(join(row.runDir, "contextmachines", ".auth", "created.jsonl"), 0o600);
       }
       if (task.kind === "no-code") assert.equal(row.code, task.code);
     });

@@ -2,6 +2,8 @@
 
 This page walks you through one test on the small invoicing app that ships in this repository. You will see a PASS, break the app, and see a FAIL.
 
+**Testing your own app instead?** Run `npx contextmachines init` in its folder: it asks for your site and your AI, runs your first tests, then offers to set the project up for your coding agent. Or let your coding agent do it, with the prompt in [Set up with your coding agent](../README.md#set-up-with-your-coding-agent).
+
 You need Node 22 or newer, a clone of this repository, and an AI: a signed-in Claude Code or Codex, or an API key ([Bring your own AI](reference.md#bring-your-own-ai)). The browser downloads once, after asking.
 
 ## 1. Start the example app
@@ -177,6 +179,6 @@ npx contextmachines test
 
 ## 7. Next steps
 
-- **Your own site.** Run `npx contextmachines` for the guided start, or `npx contextmachines test "<goal>" --url <your address>`. [Testing with test](test.md) covers it in depth, and [Accounts and sign-in](accounts.md) covers pages behind a login.
-- **From your coding agent.** `npx contextmachines init` offers to add the skill and the MCP server for your agent, and asks before writing any file. [Coding agents and MCP](agents.md) has the details.
+- **Your own site.** Run `npx contextmachines init` in your app's folder for the guided setup, or `npx contextmachines test "<goal>" --url <your address>`. [Testing with test](test.md) covers it in depth, and [Accounts and sign-in](accounts.md) covers pages behind a login.
+- **From your coding agent.** The last question of `npx contextmachines init` adds the skill and the MCP server for your agent, after listing every file. `init --yes` does it without asking. [Coding agents and MCP](agents.md) has the details.
 - **In CI.** Commit `contextmachines/tests/` and replay them on every pull request, with no AI needed. [In CI](test.md#in-ci) shows how.

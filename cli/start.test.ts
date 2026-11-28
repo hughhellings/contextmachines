@@ -3,15 +3,16 @@
 //   node --test cli/start.test.ts
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { confirm, multiselect, select, Stopped, text, type Io } from "./prompts.ts";
-import { checkSite, guidedWanted, isLocal, resultLines, runStart, starBox, whyNot, workflowFor, WORKFLOW_PATH, type FoundAi, type RunOutcome, type StartDeps } from "./start-command.ts";
+import { checkSite, guidedWanted, isLocal, resultLines, runStart, starBox, USE_CASES, whyNot, workflowFor, WORKFLOW_PATH, type FoundAi, type RunOutcome, type StartDeps, type StartRoutes } from "./start-command.ts";
+import type { AgentSetup } from "./init.ts";
 import { colors } from "./term.ts";
 import type { GuidedHooks, Task, TaskEntry } from "./test-tasks.ts";
 import type { TestResult } from "../packages/scanner/src/tester/types.ts";
@@ -124,11 +125,13 @@ interface Fake {
   suggest?: StartDeps["suggest"];
   ends?: (picked: number[]) => TaskEntry[];
   outcome?: RunOutcome;
+  menu?: StartRoutes;
+  setUp?: StartDeps["setUp"];
 }
 
 async function start(script: [RegExp, string[]][], fake: Fake = {}, cwd = tmpdir(), columns = 200) {
   const t = terminal(script, columns);
-  const calls: { picked?: number[]; checked: string[]; saved?: string; kept: number } = { checked: [], kept: 0 };
+  const calls: { picked?: number[]; checked: string[]; saved?: string; kept: number; suggested: number } = { checked: [], kept: 0, suggested: 0 };
   let listed: Task[] = TASKS;
   const deps: StartDeps = {
     input: t.input,
@@ -139,7 +142,7 @@ async function start(script: [RegExp, string[]][], fake: Fake = {}, cwd = tmpdir
     savedUrl: () => fake.url,
     checkSite: fake.check ?? (async (url) => (calls.checked.push(url), { ok: true, url })),
     findAis: async () => fake.ais ?? [{ choice: "claude-code", label: "Claude Code" }, { choice: "anthropic", label: "Anthropic API key" }],
-    suggest: fake.suggest ?? (async (url, _ai, phase) => (phase("Asking the AI"), { url, tasks: TASKS, keep: (final?: Task[]) => { calls.kept++; listed = final ?? TASKS; } })),
+    suggest: fake.suggest ?? (async (url, _ai, phase) => (calls.suggested++, phase("Asking the AI"), { url, tasks: TASKS, keep: (final?: Task[]) => { calls.kept++; listed = final ?? TASKS; } })),
     run: async (_url, _ai, picked, hooks: GuidedHooks) => {
       calls.picked = picked;
       const ends = fake.ends?.(picked) ?? picked.map((i) => ({ task: listed[i]!, n: i + 1, result: result("pass"), saved: `/t/${i}.json`, ms: 4200 }));
@@ -155,6 +158,8 @@ async function start(script: [RegExp, string[]][], fake: Fake = {}, cwd = tmpdir
     },
     workflowText: (url) => `name: contextmachines\nurl: ${url}\n`,
     home: dirname(cwd),
+    ...(fake.menu ? { menu: fake.menu } : {}),
+    ...(fake.setUp ? { setUp: fake.setUp } : {}),
   };
   const code = await runStart(deps);
   assert.deepEqual(t.left(), [], "every question was asked");
@@ -178,7 +183,7 @@ describe("the guided start", () => {
     assert.match(r.out, /✎ Write my own test…/);
     assert.match(r.out, /│ {2}✓ PASS {6}Search for Alan Turing and open his article/);
     assert.match(r.out, /Saved 2\. Run them again any time: npx contextmachines test/);
-    assert.match(r.out, /└ {2}Next: npx contextmachines init in your app's folder, to set it up\n/, "one next step, outside a project");
+    assert.match(r.out, /└ {2}Next: npx contextmachines init --yes --url https:\/\/example\.org in your app's folder, to set it up\n/, "one next step, outside a project");
     assert.match(r.out, /╭─+╮\n {2}│ {2}★ Like it\? Star Context Machines on GitHub → github\.com\/hughhellings\/contextmachines {2}│\n {2}╰─+╯/);
     assert.equal(r.calls.saved, "https://example.org", "the address is kept for next time");
     assert.doesNotMatch(r.out, /GitHub workflow/, "not a git folder: no workflow offered");
@@ -288,13 +293,13 @@ describe("the guided start", () => {
     it("after a yes, written from the shipped template", async () => {
       const r = await start([[/What's your site\?/, [..."example.org", ENTER]], [/Which AI/, [ENTER]], [/Pick some/, [ENTER]], [/Add a GitHub workflow/, ["y"]]], {}, dir);
       assert.match(readFileSync(join(dir, WORKFLOW_PATH), "utf8"), /url: https:\/\/example\.org/);
-      assert.match(r.out, /│ {2}Wrote \.github\/workflows\/contextmachines\.yml\. Commit it with contextmachines\/tests\//);
+      assert.match(r.out, /│ {2}Wrote \.github[\\/]workflows[\\/]contextmachines\.yml\. Commit it with contextmachines\/tests\//);
       assert.doesNotMatch(r.out, /fill in the step/);
     });
-    it("ends with one next step: init in a project that isn't set up, a run again in one that is", async () => {
+    it("ends with one next step: init --yes for this site in a project that isn't set up, a run again in one that is", async () => {
       const keys: [RegExp, string[]][] = [[/What's your site\?/, [..."example.org", ENTER]], [/Which AI/, [ENTER]], [/Pick some/, [ENTER]], [/Add a GitHub workflow/, [ENTER]]];
       const inside = await start(keys, {}, dir);
-      assert.match(inside.out, /└ {2}Next: npx contextmachines init, to set up this project\n/);
+      assert.match(inside.out, /└ {2}Next: npx contextmachines init --yes --url https:\/\/example\.org, to set up this project\n/);
       assert.equal(inside.out.match(/Next:/g)?.length, 1);
       writeFileSync(join(dir, "contextmachines.config.json"), "{}\n");
       assert.match((await start(keys, {}, dir)).out, /└ {2}Next: npx contextmachines test, to run them again\n/);
@@ -304,6 +309,134 @@ describe("the guided start", () => {
       assert.match(readFileSync(join(dir, WORKFLOW_PATH), "utf8"), /url: http:\/\/localhost:5173/);
       assert.match(r.out, /First, in that file, fill in the step that starts your app: in GitHub nothing answers at localhost:5173 until it does/);
     });
+  });
+});
+
+describe("the menu: what do you want to do?", () => {
+  /** Routes that only say they were taken, with what. */
+  const routes = (exits: { learn?: number; ui?: number } = {}, plan?: AgentSetup) => {
+    const took: string[] = [];
+    const menu: StartRoutes = {
+      learn: async (site, ai) => (took.push(`learn ${site} ${ai}`), exits.learn ?? 0),
+      agentSetup: (site, ai) => (took.push(`agent ${site} ${ai}`), plan),
+      openUi: async (site, ai) => (took.push(`ui ${site} ${ai}`), exits.ui ?? 0),
+    };
+    return { menu, took };
+  };
+  const upTo: [RegExp, string[]][] = [[/What's your site\?/, [..."example.org", ENTER]], [/Which AI/, [DOWN, ENTER]]];
+  const choose = (n: number): [RegExp, string[]] => [/What do you want to do\?/, [...Array(n).fill(DOWN), ENTER]];
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "cm-menu-"));
+    mkdirSync(join(dir, ".git"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("comes after the site and the AI, five short choices with a hint each, the first to begin with", async () => {
+    const { menu } = routes();
+    const r = await start([...upTo, choose(0), [/Pick some/, [ENTER]], [/Add a GitHub workflow/, [ENTER]]], { menu }, dir);
+    assert.ok(r.out.indexOf("Which AI should run the tests?") < r.out.indexOf("What do you want to do?"));
+    assert.ok(r.out.indexOf("What do you want to do?") < r.out.indexOf("Pick some to test"));
+    for (const o of USE_CASES) assert.match(r.out, new RegExp(`${o.label.replace(/[?']/g, ".")} \\(${o.hint!.replace(/[?:]/g, ".")}\\)`));
+    assert.match(r.out, /● Test my site/, "the first chosen to begin with");
+    assert.equal(USE_CASES.length, 5);
+  });
+  it("1. Test my site: the tests are suggested, picked and run, as without the menu", async () => {
+    const { menu, took } = routes();
+    const r = await start([...upTo, choose(0), [/Pick some/, [ENTER]], [/Add a GitHub workflow/, [ENTER]]], { menu }, dir);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /◇ {2}What do you want to do\?\n│ {2}Test my site\n/);
+    assert.deepEqual(r.calls.picked, [0, 1]);
+    assert.deepEqual(took, [], "no other route");
+  });
+  it("1. under init, the coding-agent step is still asked last", async () => {
+    const { menu, took } = routes();
+    let asked = 0;
+    const setUp = (): AgentSetup => (asked++, { changes: [], warnings: [], apply: () => ({ applied: 0 }) });
+    const r = await start([...upTo, choose(0), [/Pick some/, [ENTER]], [/Add a GitHub workflow/, [ENTER]]], { menu, setUp }, dir);
+    assert.equal(r.code, 0);
+    assert.equal(asked, 1);
+    assert.match(r.out, /Set up this project for your coding agent\?\n│ {2}Already set up/);
+    assert.deepEqual(took, []);
+  });
+  it("2. Find what's broken: hands the site and AI to learn, its exit code the start's; nothing suggested or run", async () => {
+    const { menu, took } = routes({ learn: 4 });
+    const r = await start([...upTo, choose(1)], { menu }, dir);
+    assert.equal(r.code, 4);
+    assert.deepEqual(took, ["learn https://example.org anthropic"]);
+    assert.equal(r.calls.suggested, 0);
+    assert.equal(r.calls.picked, undefined);
+    assert.match(r.out, /◇ {2}What do you want to do\?\n│ {2}Find what's broken\n/);
+    assert.match(r.out, /└ {2}Exploring example\.org, as npx contextmachines learn https:\/\/example\.org does:\n$/);
+  });
+  it("3. Set up my coding agent: lists the files, one yes writes them, and init's last step isn't asked again", async () => {
+    let applied = 0;
+    const plan: AgentSetup = { changes: [{ verb: "create", path: ".mcp.json", why: "the MCP server" }] as AgentSetup["changes"], warnings: [], apply: () => (applied++, { applied: 1 }) };
+    const { menu, took } = routes({}, plan);
+    let initAsked = 0;
+    const setUp = () => (initAsked++, plan);
+    const r = await start([...upTo, choose(2), [/◆ {2}Set up this project for your coding agent\?/, [ENTER]]], { menu, setUp }, dir);
+    assert.equal(r.code, 0);
+    assert.deepEqual(took, ["agent https://example.org anthropic"]);
+    assert.equal(applied, 1);
+    assert.equal(initAsked, 0, "init's own setup step isn't asked after it");
+    assert.equal(r.out.match(/Set up this project for your coding agent\?/g)?.length, 2, "asked once (its live row, then its answer)");
+    assert.match(r.out, /create +\.mcp\.json +the MCP server/);
+    assert.match(r.out, /Yes: 1 file set up/);
+    assert.equal(r.calls.suggested, 0);
+    assert.match(r.out, /└ {2}Next: npx contextmachines learn https:\/\/example\.org, to write the map your coding agent reads\n$/);
+  });
+  it("3. outside a project it writes nothing and says where to run it", async () => {
+    const home = mkdtempSync(join(tmpdir(), "cm-menu-home-"));
+    try {
+      const { menu, took } = routes();
+      const t = terminal([...upTo, choose(2)], 200);
+      const code = await runStart({ input: t.input, output: t.out, version: "9.9.9", env: {}, cwd: home, home, savedUrl: () => undefined, checkSite: async (url) => ({ ok: true, url }), findAis: async () => [{ choice: "claude-code", label: "Claude Code" }, { choice: "anthropic", label: "Anthropic API key" }], suggest: async () => assert.fail("not suggested"), run: async () => assert.fail("not run"), menu });
+      assert.equal(code, 3);
+      assert.deepEqual(took, []);
+      assert.match(t.out.plain.replace(/\s+/g, " "), /run npx contextmachines init --yes --url https:\/\/example\.org in your app's folder\. └ Nothing was changed\./);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+  it("4. Run my tests on every change: writes the workflow at once, nothing suggested or run", async () => {
+    const { menu, took } = routes();
+    const r = await start([...upTo, choose(3)], { menu }, dir);
+    assert.equal(r.code, 0);
+    assert.deepEqual(took, []);
+    assert.equal(r.calls.suggested, 0);
+    assert.match(readFileSync(join(dir, WORKFLOW_PATH), "utf8"), /url: https:\/\/example\.org/);
+    assert.match(r.out, /Wrote \.github[\\/]workflows[\\/]contextmachines\.yml\./);
+    assert.match(r.out, /└ {2}Next: npx contextmachines, then Test my site, to save the tests it runs\n$/, "no saved tests here yet");
+    const again = await start([...upTo, choose(3)], { menu }, dir);
+    assert.match(again.out, /contextmachines\.yml is already there\. Nothing was changed\./, "never over one that's there");
+  });
+  it("4. outside a git folder: says why, writes nothing (exit 3)", async () => {
+    rmSync(join(dir, ".git"), { recursive: true });
+    const r = await start([...upTo, choose(3)], { menu: routes().menu }, dir);
+    assert.equal(r.code, 3);
+    assert.match(r.out, /isn't a git repository/);
+    assert.throws(() => readFileSync(join(dir, WORKFLOW_PATH)));
+  });
+  it("5. Use it in my browser: opens ui with the site and AI, its exit code the start's", async () => {
+    const { menu, took } = routes({ ui: 0 });
+    const r = await start([...upTo, choose(4)], { menu }, dir);
+    assert.equal(r.code, 0);
+    assert.deepEqual(took, ["ui https://example.org anthropic"]);
+    assert.equal(r.calls.suggested, 0);
+    assert.match(r.out, /└ {2}Opening the app with example\.org in its address box, as npx contextmachines ui does:\n$/);
+  });
+  it("Esc or Ctrl-C at the menu: exit 130, nothing taken, nothing written", async () => {
+    for (const key of [ESC, CTRL_C]) {
+      const { menu, took } = routes();
+      const r = await start([...upTo, [/What do you want to do\?/, [key]]], { menu }, dir);
+      assert.equal(r.code, 130);
+      assert.match(r.out, /└ {2}Stopped\. Nothing was changed\.\n$/);
+      assert.deepEqual(took, []);
+      assert.equal(r.calls.suggested, 0);
+      assert.equal(r.calls.saved, undefined);
+      assert.deepEqual(readdirSync(dir), [".git"], "no file written");
+    }
   });
 });
 
@@ -343,6 +476,12 @@ describe("its pieces", () => {
     const entry: TaskEntry = { task: TASKS[0]!, n: 1, ms: 1, report: "/w/r.html", result: result("not_sure") };
     const lines = resultLines(entry, colors(false), 80, { file: (p) => `file://${p}` }, "/w");
     assert.ok(lines.at(-1)!.includes("\x1b]8;;file:///w/r.html\x1b\\r.html"));
+  });
+  it("a report outside this folder shows its whole path, a look-alike sibling folder too", () => {
+    const at = (report: string) => resultLines({ task: TASKS[0]!, n: 1, ms: 1, report, result: result("not_sure") }, colors(false), 200, undefined, resolve("/w")).at(-1)!;
+    assert.ok(at(resolve("/w", "sub", "r.html")).endsWith(join("sub", "r.html")) && !at(resolve("/w", "sub", "r.html")).includes(resolve("/w")));
+    assert.ok(at(resolve("/wx", "r.html")).endsWith(resolve("/wx", "r.html")));
+    assert.ok(at(resolve("/r.html")).endsWith(resolve("/r.html")));
   });
   it("why a task didn't pass, plainly", () => {
     assert.equal(whyNot({ notRun: "a bot check stopped the first task" }), "Not run: a bot check stopped the first task.");
@@ -393,7 +532,7 @@ describe("the command line", () => {
   it("help start explains it, with its keys and exit codes", () => {
     const r = run(["help", "start"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Asks four questions and runs your first tests/);
+    assert.match(r.stdout, /Asks your site .* then what you want to do: test your site, find what's broken/s);
     assert.match(r.stdout, /Esc, Ctrl-C +stop/);
     assert.match(r.stdout, /Exit codes:\n {2}0 +every picked test passed/);
   });

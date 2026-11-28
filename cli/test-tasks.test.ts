@@ -605,7 +605,7 @@ describe("a URL alone, end to end", () => {
       await runFromUrl({ ...o, pick: "1,2,3" });
       assert.equal(asked.length, 1);
       assert.equal(asked[0]!.wanted, open);
-      assert.match(asked[0]!.report, /open-the-videos-page\/[^/]+\/report\.html$/);
+      assert.match(asked[0]!.report, /open-the-videos-page[\\/][^\\/]+[\\/]report\.html$/);
     }
   });
 
@@ -620,7 +620,7 @@ describe("a URL alone, end to end", () => {
     assert.equal(said.summary.passed, 1);
     assert.equal(said.summary.failed, 1);
     const page = join(process.cwd(), said.explore);
-    assert.match(said.explore, /runs\/127\.0\.0\.1-\d+-explore-\d{8}-\d{6}\/index\.html$/);
+    assert.match(said.explore, /runs[\\/]127\.0\.0\.1-\d+-explore-\d{8}-\d{6}[\\/]index\.html$/);
     const html = readFileSync(existsSync(page) ? page : said.explore, "utf8");
     assert.doesNotMatch(html, /<img src=x/);
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);

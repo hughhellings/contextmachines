@@ -4511,7 +4511,20 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     // The cover only where there is something to keep out of the frames: a visitor's run with no stored value gets no script.
     const covers = Boolean(signedInAs || session || typeNames.length || secretNames.length || mask.every().length);
     const coverHosts = [siteOf(new URL(o.url).hostname), ...allowHosts, ...(o.accountHosts ?? [])];
-    rec = await record(o.dir, browser, { ...(session ? { storageState: session } : {}), ...(o.noMedia ? { noMedia: true } : {}), fields: secretFields, ...(o.viewport ? { viewport: o.viewport } : {}), ...(o.place ? { place: o.place } : {}), ...(covers ? { cover: true, coverHosts } : {}) });
+    // A run that starts signed in as an account: the video opens on a card saying so, as the sign-in
+    // itself was never recorded (it ran with no screen). The card is the tab's very first page (record.ts
+    // openingCard), so even a slow machine's first frame is the card, not a blank tab.
+    if (o.signInVideo && signedInAs && existsSync(o.signInVideo)) {
+      try {
+        mkdirSync(o.dir, { recursive: true });
+        copyFileSync(o.signInVideo, join(o.dir, SIGN_IN_VIDEO_FILE));
+        signInVideo = SIGN_IN_VIDEO_FILE;
+      } catch {
+        signInVideo = undefined;
+      }
+    }
+    const openingCard = covers && !o.noMedia && signedInAs ? signedInCard(mask(signedInAs), signInVideo ? SIGN_IN_OWN_VIDEO : SIGN_IN_SAVED) : undefined;
+    rec = await record(o.dir, browser, { ...(openingCard ? { openingCard } : {}), ...(session ? { storageState: session } : {}), ...(o.noMedia ? { noMedia: true } : {}), fields: secretFields, ...(o.viewport ? { viewport: o.viewport } : {}), ...(o.place ? { place: o.place } : {}), ...(covers ? { cover: true, coverHosts } : {}) });
     // The run's tabs. Without a cover, a window the page opens on the site (window.open) is kept
     // and shown, and `page` stands for whichever tab is shown; with one (stored values to hide), every
     // window is followed in the first tab as before, as only the first tab is covered.
@@ -4563,18 +4576,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       if (urls.at(-1)?.url !== at && urls.length < 200) urls.push({ t: recording.at(), url: at });
     });
     if (o.onPage) await o.onPage(page, { noMedia: Boolean(o.noMedia), fields: secretFields, ...(cover ? { covered: true } : {}) });
-    // A run that starts signed in as an account: the video opens on a card saying so, as the sign-in
-    // itself was never recorded (it ran with no screen). The live screen shows its own card then.
-    if (o.signInVideo && signedInAs && existsSync(o.signInVideo)) {
-      try {
-        copyFileSync(o.signInVideo, join(o.dir, SIGN_IN_VIDEO_FILE));
-        signInVideo = SIGN_IN_VIDEO_FILE;
-      } catch {
-        signInVideo = undefined;
-      }
-    }
+    // The signed-in card (drawn when the tab opened, above) is drawn again now everything is set up, so the
+    // live screen shows its own card too, and stays for SIGNED_IN_CARD_MS.
     if (cover && signedInAs) {
-      await page.setContent(signedInCard(mask(signedInAs), signInVideo ? SIGN_IN_OWN_VIDEO : SIGN_IN_SAVED)).catch(() => {});
+      await page.setContent(openingCard ?? signedInCard(mask(signedInAs), signInVideo ? SIGN_IN_OWN_VIDEO : SIGN_IN_SAVED)).catch(() => {});
       await page.waitForTimeout(SIGNED_IN_CARD_MS).catch(() => {});
     }
     // A browser alert, confirm or prompt is answered and noted: a person had to answer it. A confirm

@@ -28,6 +28,8 @@ export interface PromptInput {
   resume(): unknown;
   pause(): unknown;
   setRawMode?(on: boolean): unknown;
+  /** Puts read input back, for the next reader: what was typed during the intro reaches the first question. */
+  unshift?(chunk: Buffer | string): unknown;
   isTTY?: boolean;
 }
 export interface PromptOutput {

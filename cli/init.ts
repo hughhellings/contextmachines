@@ -41,16 +41,18 @@ const LEARN = "npx contextmachines learn";
 const EXIT = { done: 0, usage: 2, couldNot: 3, interrupted: 130 } as const;
 
 /** What init does, its options and its exit codes: the command's help lays them out as it does every command's (see InitOptions.help). */
-export const INIT_ABOUT = "Sets up this folder: it finds your app and where it runs, then asks which AI reads it, whether that AI may read your code, about the map for your coding agent, about setting up your coding agents (the MCP server in .mcp.json, .cursor/mcp.json or .codex/config.toml, and a skill), and about a check on every pull request. It shows every file it will touch and asks before writing any. If your app isn't running it offers to start your dev command, with one yes, and stops it again when it's done.";
+export const INIT_ABOUT = "In a terminal, plain init is the guided setup: it asks for your site (checked that it loads) and the AI that runs the tests, runs the first tests you pick, then offers to set this project up for your coding agent with one yes: the MCP server, the skill, a line in AGENTS.md or CLAUDE.md, and your address and AI in contextmachines.config.json. Your own files keep what they hold. With --yes or --url, or with no terminal, in CI or from a coding agent, it sets the folder up without running tests: it finds your app and where it runs, then asks which AI reads it, whether that AI may read your code, about the map for your coding agent, about setting up your coding agents (the MCP server in .mcp.json, .cursor/mcp.json or .codex/config.toml, and a skill), and about a check on every pull request. It shows every file it will touch and asks before writing any. If your app isn't running it offers to start your dev command, with one yes, and stops it again when it's done.";
 export const INIT_OPTIONS: [string, string][] = [
   ["--url <address>", "where your app runs (default: worked out from this folder)"],
   ["-y, --yes", "take the defaults without asking: the map, the skill and the MCP server for Claude Code (and for Cursor or Codex where their folder is here); no pull request check, no download, no run, no starting your app, and no reading your code (each of those needs a real yes)"],
   ["-h, --help", "show this help"],
 ];
 export const INIT_EXIT_MEANINGS: [number, string][] = [
-  [EXIT.done, "set up, already set up, or you answered no"],
+  [EXIT.done, "set up, already set up, or you answered no (the guided setup: every picked test passed)"],
+  [1, "the guided setup: a picked test failed"],
   [EXIT.usage, "you typed something wrong, or there's no terminal to ask in and no --yes"],
-  [EXIT.couldNot, "a file couldn't be written"],
+  [EXIT.couldNot, "a file couldn't be written, or the guided setup couldn't go on (no AI, the site didn't load)"],
+  [4, "the guided setup: a test was not sure or blocked"],
   [EXIT.interrupted, "stopped with Ctrl-C"],
 ];
 /** The same, as plain text, for a caller that has no help of its own to lay it out with. */
@@ -735,6 +737,54 @@ function planChanges(cwd: string, answers: Answers): { changes: Change[]; warnin
     });
   }
   return { changes, warnings };
+}
+
+/** The coding-agent setup the guided start offers last, worked out and not yet written. */
+export interface AgentSetup {
+  /** One row a file, as the Changes list shows it. */
+  changes: { verb: string; path: string; why: string }[];
+  /** Files left as they are, and why: said, never fixed by force. */
+  warnings: string[];
+  /** Writes them, in order; stops at the first that can't be written. */
+  apply(): { applied: number; failed?: string };
+}
+
+/**
+ * What init --yes sets up for coding agents, for this site and AI: the config, the map line, the MCP
+ * server for Claude Code (and Cursor or Codex where their folder is here), the skill and its link, and
+ * the .gitignore lines. Never a pull request check, never a yes to reading code that wasn't given
+ * before. A file that's there only gains our line or entry; one that can't take it is left alone.
+ */
+export function agentSetupFor(dir: string, site: string, ai: string): AgentSetup {
+  const cwd = resolve(dir);
+  let saved: ProjectConfig = {};
+  try {
+    saved = readProjectConfig(cwd);
+  } catch {
+    // planChanges says so, and leaves the file alone
+  }
+  // The config is committed: an address holding a sign-in or a token is kept to its origin.
+  const url = addressProblem(site) ? new URL(startUrl(site)?.href ?? site).origin : addressOf(site);
+  const map = mapOptions(cwd).map((option) => option.value);
+  const agents = agentOptions(cwd).filter((option) => option.ticked !== false).map((option) => option.value);
+  const { changes, warnings } = planChanges(cwd, { url, ai, readCode: saved.readCode, app: undefined, map, agents, pullRequests: false });
+  return {
+    // The guided setup never runs learn, so the map the line points at may not be there yet: say who fills it.
+    changes: changes.map(({ verb, path, why }) => ({ verb, path, why: map.includes(path) && !taken(join(cwd, "contextmachines", "PRODUCT.md")) ? `${why} (filled in by ${LEARN})` : why })),
+    warnings,
+    apply: () => {
+      let applied = 0;
+      for (const change of changes) {
+        try {
+          change.apply();
+        } catch (error) {
+          return { applied, failed: `${change.path} (${(error as NodeJS.ErrnoException).code ?? "it failed"})` };
+        }
+        applied++;
+      }
+      return { applied };
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

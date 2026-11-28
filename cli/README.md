@@ -17,10 +17,10 @@ You say in plain words what should work, and a real browser does it, step by ste
 New here? [Your first 5 minutes →](https://github.com/hughhellings/contextmachines/blob/main/docs/first-5-minutes.md)
 
 ```bash
-npx contextmachines
+npx contextmachines init
 ```
 
-The guided start asks for your site and which AI runs the tests, suggests a few things a visitor can do there, and runs the ones you pick: PASS or FAIL for each, with a video and a report. A test that passes is saved, and the next run replays it with no AI.
+Run it in your app's folder. It asks for your site and which AI runs the tests, suggests a few things a visitor can do there, and runs the ones you pick: PASS or FAIL for each, with a video and a report. A test that passes is saved, and the next run replays it with no AI. Last, one yes sets the project up for your coding agent: the MCP server, the skill and a line in `AGENTS.md`. Your own files keep what they hold.
 
 Or test one thing, in one sentence:
 
@@ -29,6 +29,20 @@ npx contextmachines test "search for Alan Turing and check his article opens" --
 ```
 
 It works the same on your own app (`--url localhost:3000`). You need Node 22 or newer and an AI: a signed-in Claude Code or Codex (no key, it runs on your plan) or an API key ([Bring your own AI](https://github.com/hughhellings/contextmachines/blob/main/docs/reference.md#bring-your-own-ai)). The browser downloads once, after asking.
+
+## Set up with your coding agent
+
+Paste this into Claude Code, Codex, Cursor or any coding agent working in your app's folder:
+
+```text
+Set up Context Machines in this project and get one browser test passing.
+1. Run: npx contextmachines init --yes --url <the address this app runs at>
+2. Choose the one thing a visitor most needs to do here. Test it in one sentence:
+   npx contextmachines test "<what a visitor does, and what they should then see>" --url <the same address>
+3. If it can't run because of setup (the app isn't running, no browser, no AI), fix that and run it again until it passes.
+   If it fails because the app is broken, stop and tell me. Never weaken the test to make it pass.
+4. Tell me the verdict and where the report is.
+```
 
 ## Why trust it
 
@@ -73,7 +87,7 @@ How it decides:
 }
 ```
 
-Or run `npx contextmachines init`: it offers to add the server for Claude Code, Cursor and Codex, and a skill that tells them how to test with it, and asks before writing any file. [Coding agents and MCP](https://github.com/hughhellings/contextmachines/blob/main/docs/agents.md) has the tools and what the server allows.
+Or run `npx contextmachines init`: its last question adds the server for Claude Code (and Cursor or Codex where their folder is there), and a skill that tells them how to test with it. It lists every file before writing any. `init --yes` does the same without asking or running tests. [Coding agents and MCP](https://github.com/hughhellings/contextmachines/blob/main/docs/agents.md) has the tools and what the server allows.
 
 ## Run it in CI
 
@@ -96,8 +110,8 @@ In any other CI: `npx playwright@1.61.0 install chromium`, then `npx contextmach
 | `npx contextmachines ui` | A local app to write, run and review tests, with the live browser beside the steps ([The web view](https://github.com/hughhellings/contextmachines/blob/main/docs/test.md#the-web-view)) |
 | `npx contextmachines learn` | Walks your own app like a new user and writes a fix list for your coding agent, each item with a file and line ([docs/learn.md](https://github.com/hughhellings/contextmachines/blob/main/docs/learn.md)) |
 | `npx contextmachines doctor` | Checks this machine is ready: Node, the browser, an AI and where results go |
-| `npx contextmachines init` | Sets up your app's folder: its address, the AI, and your coding agents |
-| `npx contextmachines start` | The guided start (what plain `npx contextmachines` opens at a terminal) |
+| `npx contextmachines init` | The guided setup: your site, your first tests, then your coding agent (`--yes` sets up the folder alone, without asking) |
+| `npx contextmachines start` | The guided start alone, without the setup at the end (also what plain `npx contextmachines` opens at a terminal) |
 
 `mcp`, `accounts` and `diff` are in the docs. `npx contextmachines help <command>` lists each command's options; [the test options](https://github.com/hughhellings/contextmachines/blob/main/docs/test.md#options) are all in one table.
 

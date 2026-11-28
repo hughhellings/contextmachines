@@ -57,15 +57,22 @@ It isn't a replacement for the tests you write, a load or security scanner, or a
 ## The guided start
 
 ```bash
-npx contextmachines
+npx contextmachines init
 ```
 
-Run it with nothing after it in a terminal (or `npx contextmachines start`). It asks up to four things on one rail:
+Run it in your app's folder, in a terminal. `npx contextmachines start` (or plain `npx contextmachines`) is the same without the last step. It asks up to six things on one rail:
 
 1. **Your site.** Prefilled with the address `init` saved, and checked that it loads with one plain GET, never a post.
-2. **Which AI runs the tests.** What it found here, a signed-in Claude Code or Codex first: no key, no bill.
-3. **What to test.** A few things a visitor can do there, two picked to begin with (↑/↓ to move, Space to pick, Enter to run), with a last line to write your own.
-4. **A workflow, once a test is saved.** In a git folder, whether to add `.github/workflows/contextmachines.yml` to run them on every change (No unless you say yes).
+2. **Which AI runs the tests.** What it found here, a signed-in Claude Code or Codex first: no key, no bill. With only one found, it's said, not asked.
+3. **What you want to do.** "What do you want to do?", with *Test my site* chosen to begin with. The other choices hand on to what already does them, and the start ends there:
+   - *Test my site*: the steps below.
+   - *Find what's broken*: explores the site and writes the fix list, as `learn <site>` does.
+   - *Set up my coding agent*: what `init --yes` writes for Claude Code, Cursor or Codex (the MCP server and agent files), asked once. Under `init` it takes the place of the last step, so it isn't asked twice.
+   - *Run my tests on every change*: adds the GitHub workflow at once, in a git folder.
+   - *Use it in my browser*: opens the app on this machine, as `ui --url <site>` does.
+4. **What to test.** A few things a visitor can do there, two picked to begin with (↑/↓ to move, Space to pick, Enter to run), with a last line to write your own.
+5. **A workflow, once a test is saved.** In a git folder, whether to add `.github/workflows/contextmachines.yml` to run them on every change (No unless you say yes).
+6. **Your coding agent (`init` only).** It lists the files `init --yes` would write (the MCP server, the skill, a line in `AGENTS.md` or `CLAUDE.md`, and `contextmachines.config.json`), then asks once, Yes by default. Your own files only gain our line or entry. No writes nothing. It's asked only in your app's folder (one with `package.json`, `.git` or `contextmachines.config.json`); anywhere else, such as your home folder, it says to run `init --yes --url <site>` in the app's folder instead.
 
 Each picked task runs as a signed-out visitor, under the same safety rules as `test`, with one line per result:
 
@@ -81,13 +88,16 @@ Each picked task runs as a signed-out visitor, under the same safety rules as `t
 │              Report: contextmachines/runs/…/report.html
 │
 │  Saved 1. Run them again any time: npx contextmachines test
-└  Done.
+│  Reports: contextmachines/runs
+│
+└  Next: npx contextmachines test, to run them again
 ```
 
 - A FAIL, NOT SURE or BLOCKED says why in one line and links its `report.html`.
 - Esc or Ctrl-C stops at any point and says what was kept (`Stopped. Nothing was changed.`).
 - When something was saved, it ends with a small box asking for a star on GitHub. It is drawn only for a person at a terminal with colour.
-- In a pipe, CI, with `NO_COLOR` or from a coding agent, plain `npx contextmachines` prints the help, and `start` says to use `test --url <site> --suggest` instead.
+- It opens with the name drawn big in block letters, fading in light to solid, about 1.4 seconds; in a window under 60 columns or 22 rows the name sweeps in on one line instead, about half a second. Any key skips it, and what you type there goes into the first question. Never in a pipe, CI, with `NO_COLOR`, from a coding agent, or with `CONTEXTMACHINES_NO_INTRO=1`.
+- In a pipe, CI, with `NO_COLOR` or from a coding agent, plain `npx contextmachines` prints the help, and `start` says to use `test --url <site> --suggest` instead. `init` there (or with `--yes` or `--url`) sets the folder up without running tests, as [Set up a project](reference.md#set-up-a-project) says.
 
 ## Suggested tasks
 

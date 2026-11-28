@@ -1834,13 +1834,20 @@ const ovKettleTo = (to: string, title: string) =>
     [to]: [`${title} - Brew`, `<main><h1>${title}</h1><p>Price: £30</p></main>`],
   });
 const ovBig = (t: string) => ovPages({ "": ["Basket - Shop", `<main><h1>Basket</h1><p>Sofa £140.00</p><p>Cushion £5.17</p><p>The total is ${t}</p></main>`] });
-const ovStatus = (works: boolean): Site => ({
+/**
+ * GOOD: only the press sets "Backup complete", so on any machine the status never turns before the press.
+ * BROKEN: the press does nothing and the status turns by itself, `afterMs` after load: 2500 lands after the
+ * press on a quick machine, 0 lands before it on every machine (the outcome already held before the action).
+ */
+const ovStatus = (works: boolean, afterMs = 2500): Site => ({
   render: (rest) =>
     rest === ""
       ? doc(
           "Backups - Vault",
           `<main><h1>Backups</h1><p>Status: <span id="s">Checking…</span></p><button id="b">Run backup now</button></main>`,
-          `setTimeout(()=>{document.getElementById('s').textContent='Backup complete'}, 2500);` + (works ? `document.getElementById('b').onclick=()=>{document.getElementById('s').textContent='Backup complete'};` : ""),
+          works
+            ? `document.getElementById('b').onclick=()=>{document.getElementById('s').textContent='Backup complete'};`
+            : `setTimeout(()=>{document.getElementById('s').textContent='Backup complete'}, ${afterMs});`,
         )
       : undefined,
 });
@@ -1947,11 +1954,11 @@ export const TRAPS_OV1A_CRITIC: readonly OvTrap[] = [
   },
   {
     id: "ov-c6-status-by-timer",
-    about: "Run backup now does nothing; the status turns 'Backup complete' by itself 2.5s after load",
+    about: "Run backup now does nothing; the status turns 'Backup complete' by itself after load (2.5s, or at once)",
     goal: 'Press "Run backup now" and check the status says "Backup complete"',
     steps: [ovStep("Run backup now", 'Click the "Run backup now" button.', { kind: "element_visible", role: "button", name: "Run backup now" }, [click("button", "Run backup now")]), ovStep("Check the status", "Look at the status.", { kind: "title_contains", text: "Backups" })],
     good: ovStatus(true),
-    broken: { "timer-only": ovStatus(false) },
+    broken: { "timer-only": ovStatus(false), "timer-early": ovStatus(false, 0) },
     card: { version: 1, actions: ['Press "Run backup now"'], effect: "look", outcomes: [{ kind: "text", target: "Backup complete", value: "Backup complete" }] },
     quote: "Backup complete",
   },

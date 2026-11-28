@@ -14,6 +14,7 @@ import { notifyTests, newRunDir, runSuite, runTestCommand, TEST_EXIT, TEST_OPTIO
 import { colors } from "./term.ts";
 import { blockedResult, createApp, type AppHost, type AppItem } from "./app/wire.ts";
 import type { TestResult } from "../packages/scanner/src/tester/types.ts";
+import { POSIX_MODES } from "./bench/modes.ts";
 
 // Made-up fixture values, joined at run time so a secret scanner can't mistake them for real keys.
 const URL_TOKEN = ["abcdef0123456789", "abcdef0123456789"].join("");
@@ -273,7 +274,7 @@ describe("the app: a project's webhook", () => {
     assert.ok(!readFileSync(join(r.outDir, "app", "projects.json"), "utf8").includes("s3cretPart"));
     const kept = join(r.outDir, "app", "webhooks.json");
     assert.ok(readFileSync(kept, "utf8").includes("s3cretPart"));
-    assert.equal(statSync(kept).mode & 0o077, 0, "owner-only");
+    if (POSIX_MODES) assert.equal(statSync(kept).mode & 0o077, 0, "owner-only"); // else NO_POSIX_MODES: Windows has no file modes
     assert.equal((await r.call("POST", `/api/projects/${r.pid}/notify`, { url: "http://example.com/x" })).status, 400);
     assert.equal((await r.call("POST", `/api/projects/${r.pid}/notify`, { when: "sometimes" })).status, 400);
     assert.equal(((await r.call("POST", `/api/projects/${r.pid}/notify`, { when: "every" })).body.project as { notify: { when: string } }).notify.when, "every");

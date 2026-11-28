@@ -9,7 +9,7 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { spawn } from "node:child_process";
-import { statSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import type { Browser } from "playwright";
 import { onSite, refusedName, saidBy, siteOf, valueFor } from "../packages/scanner/src/tester/act.ts";
 import { findSaved, hostSlug, listSaved, readSaved, savedPathFor, slugOf, varsUsed, withoutSecrets, writeSaved, type SavedTest } from "../packages/scanner/src/tester/cache.ts";
@@ -29,6 +29,7 @@ import { madeUpValue, refusedMadeUp, varHint, type FieldFacts } from "../package
 import { testReportPage } from "./test-report.ts";
 import { junitXml } from "./test-junit.ts";
 import { ignoreAuth, missingVars, onOrigin, suiteExit, suiteSummary, varsFromEnv } from "./test-command.ts";
+import { assertMode } from "./bench/modes.ts";
 
 // ---------------------------------------------------------------------------------------------
 // The site: two pages, a search box, a button, an off-site link, "Pay now", "Delete account", a sign-in.
@@ -1100,10 +1101,12 @@ describe("log in once", () => {
     // The password from the environment, the email from --var.
     const ran = await cli(["--setup", goal, "--url", at("login"), "--out", out, "--ai", "none", "--var", "email=tester@fixture.test"], { CM_VAR_PASSWORD: "hunter2-secret" });
     assert.equal(ran.code, 0, ran.stdout + ran.stderr);
-    assert.match(ran.stdout, /Signed in +session saved to .*\.auth\/127\.0\.0\.1-\d+\.json \(git-ignored, only you can read it\)/);
+    // Owner-only where the file has modes; on Windows (no file modes) it never claims it (sessionKeptNote).
+    const kept = process.platform === "win32" ? "git-ignored; on Windows, who can read it is set by the folder's own permissions" : "git-ignored, only you can read it";
+    assert.ok(new RegExp(String.raw`Signed in +session saved to .*\.auth[\\/]127\.0\.0\.1-\d+\.json \(` + kept.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`\)`).test(ran.stdout), ran.stdout);
     assert.ok(site.posted.some((p) => p.includes("hunter2-secret")), "the real password was typed");
     const auth = join(out, ".auth", `${host}.json`);
-    assert.equal(statSync(auth).mode & 0o777, 0o600);
+    assertMode(auth, 0o600);
     assert.match(readFileSync(auth, "utf8"), /fixture-session-cookie/);
     assert.ok(readFileSync(join(out, ".gitignore"), "utf8").split("\n").includes(".auth/"));
     // Never shown or written: not the values, not the session.

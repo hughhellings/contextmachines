@@ -29,7 +29,7 @@ import { readRepo } from "./repo.ts";
 import { understand, type Understood } from "./understand.ts";
 import { AI_CHOICES, aiTotals, launcherUnreadable, pickAi, timedAi, type Ai, type AskTiming } from "./ai.ts";
 import { guardSpend, readCap, unattended } from "./providers/spend.ts";
-import { browserCommand, browserInstalled, INIT_ABOUT, INIT_EXIT_MEANINGS, INIT_OPTIONS, installBrowser, offersBrowser, readProjectConfig, runInit, saveAddress } from "./init.ts";
+import { agentSetupFor, browserCommand, browserInstalled, INIT_ABOUT, INIT_EXIT_MEANINGS, INIT_OPTIONS, installBrowser, offersBrowser, readProjectConfig, runInit, saveAddress } from "./init.ts";
 import { noStartersWhy, startersFrom, writeStarters } from "../packages/scanner/src/tester/starters.ts";
 import { MCP_ABOUT, MCP_EXAMPLES, MCP_EXIT_MEANINGS, MCP_OPTIONS, MCP_SAFETY, MCP_TOOLS_HELP, MCP_USAGE } from "./mcp.ts";
 import { ACCOUNTS_ABOUT, ACCOUNTS_EXAMPLES, ACCOUNTS_EXIT_MEANINGS, ACCOUNTS_USAGE } from "./accounts-command.ts";
@@ -38,11 +38,12 @@ import {
   badgeWords, behindSignIn, compare, deadStart, diff, filesToClear, FIX_FILE, fixDoc, fixLines, fixPhoto, goneSince, newSince, groupFindings, groupTargets, groupText, HOME, issueText, journeyHeadline, journeyLive, journeyMap, journeyTree, journeysNotWalked, keptNoMainAction, leftForAnotherSite, liveAddress, liveIssues, MANIFEST, MAP_SCHEMA, mayKeepDataHere, moreFixLines, fixRest, forPasting, nextLines, outInUse, jpegSize, type PhotoBoxes, photoName, plural,
   productDoc, productFile, PRODUCT_NEW, provenCount, publicUrl, redact, referredPhotos, reportPage, resultLines, rowLines, screenName, signUpIn, startUrl, stoppedFrom, summaryRows, usageWords, wallNext, whyNoJourneys, whyNothing, withLiveAddresses, writePrivate, type Fix, type Prediction, type ProductMap,
 } from "./report.ts";
-import { guidedWanted, START_ABOUT, START_EXIT_MEANINGS } from "./start-command.ts";
+import { guidedWanted, initOpensStart, START_ABOUT, START_EXIT_MEANINGS } from "./start-command.ts";
 import { DOCTOR_ABOUT, DOCTOR_EXIT_MEANINGS } from "./doctor.ts";
 import { LIVE_MIN_COLUMNS, liveWanted, MOST_WIDTH, PARTS, RunScreen, type Group, type StepEnd } from "./run-screen.ts";
 import { AGENT_NAMES, agentHere, agentLaunch, clipboardFor, copyText, endMenu, fixPrompt, menuKeys, menuLine, onPath, openerFor, openFile, startAgent } from "./hand-off.ts";
 import { ask, colors, colorWanted, columnsOf, confirm, ignoreBrokenPipes, inForeground, keyWanted, linked, linksWanted, padTo, rule, safe, seconds, suggest, visibleWidth, waitForKey, wrapItems, wrapTo, type Colors } from "./term.ts";
+import { homeShort as homeOf } from "./where.ts";
 
 ignoreBrokenPipes();
 
@@ -161,12 +162,12 @@ const COMMON_FLAGS: Record<string, Flag> = {
   version: { type: "boolean", short: "v", group: "Other", help: "show the version" },
 };
 const COMMANDS = {
-  start: { usage: "start", short: "the guided start: your site, your AI, then your first tests run", summary: "the guided start, also what plain npx contextmachines opens in a terminal: your site, your AI, pick what a visitor can do there, and see each test pass or fail", flags: {}, examples: ["npx contextmachines", "npx contextmachines start"] },
+  start: { usage: "start", short: "the guided start alone: your site, your AI, your first tests", summary: "the guided start, also what plain npx contextmachines opens in a terminal: your site, your AI, pick what a visitor can do there, and see each test pass or fail", flags: {}, examples: ["npx contextmachines", "npx contextmachines start"] },
   test: { usage: TEST_USAGE, short: "test a site with one sentence: test \"<goal>\" --url <site>", summary: "test any web app with one sentence: a browser does the steps, each passes only when its check is measured; PASS or FAIL, a video and a report", flags: {}, examples: TEST_EXAMPLES },
   ui: { usage: "ui [--url <address>] [--no-open]", short: "the tester as a local app in your browser", summary: "the tester as a local app: put in a site, describe a test as steps you can edit, watch each run beside the live browser, then its video, the runs history and the issues found", flags: {}, examples: ["npx contextmachines ui", "npx contextmachines ui --url https://en.wikipedia.org --no-open"] },
   mcp: { usage: MCP_USAGE, short: "the tester as an MCP server for your coding agent", summary: "the tester as an MCP server for your coding agent: run a test from one sentence and read the verdict, signed out, one at a time", flags: {}, examples: MCP_EXAMPLES },
   accounts: { usage: ACCOUNTS_USAGE, short: "the test accounts a run signs in as", summary: "the test accounts a run signs in as: store a password or code secret (never printed), mark a site as yours, or sign in once yourself so later runs reuse the session", flags: {}, examples: ACCOUNTS_EXAMPLES },
-  init: { usage: "init [--yes] [--url <address>]", short: "set up this project: your app, your AI and your coding agents", summary: "set this folder up: finds your app and where it runs, which AI reads it, and the map for your coding agent", flags: {}, examples: ["npx contextmachines init", "npx contextmachines init --yes --url http://localhost:3000"] },
+  init: { usage: "init [--yes] [--url <address>]", short: "the guided setup: your site, your first tests, your coding agent", summary: "the guided setup: your site, your AI and your first tests, then this project set up for your coding agent; with --yes, the setup alone", flags: {}, examples: ["npx contextmachines init", "npx contextmachines init --yes --url http://localhost:3000"] },
   learn: {
     usage: "learn <url> [options]",
     short: "explore a site and write FIX.md, what to fix and where",
@@ -184,7 +185,7 @@ const COMMANDS = {
   doctor: { usage: "doctor", short: "check this machine is ready to test, without starting anything", summary: DOCTOR_ABOUT, flags: {}, examples: ["npx contextmachines doctor"] },
 } as const;
 /** The main help's first group: what a new person runs. The rest go under More. */
-const MAIN_COMMANDS: readonly Command[] = ["start", "test", "init"];
+const MAIN_COMMANDS: readonly Command[] = ["init", "start", "test"];
 type Command = keyof typeof COMMANDS;
 const ALL_FLAGS = { ...LEARN_FLAGS, ...DIFF_FLAGS, ...COMMON_FLAGS };
 const TRY_LEARN = "npx contextmachines learn https://yourapp.com";
@@ -316,7 +317,7 @@ function help(command?: Command): string {
   } else {
     // One line a command, the three a new person runs first: each command's own help has the rest.
     lines.push("Tests any web app with one sentence, and hands your coding agent what to fix.");
-    lines.push("", `${c.bold("Usage:")} npx contextmachines <command>   ${c.dim("(plain npx contextmachines in a terminal opens start)")}`);
+    lines.push("", `${c.bold("Usage:")} npx contextmachines <command>   ${c.dim("(new here? npx contextmachines init)")}`);
     const width = Math.max(...Object.keys(COMMANDS).map((name) => name.length));
     section("Start here");
     table(MAIN_COMMANDS.map((name) => [name, COMMANDS[name].short]), c.cyan, width);
@@ -345,6 +346,14 @@ function help(command?: Command): string {
   ]);
   lines.push("", `${c.bold("Docs:")} ${c.underline(HOME)}`, "");
   return lines.join("\n");
+}
+
+// Plain init, for a person at a terminal: the guided start, then the coding-agent setup as its last
+// question. Anything else (--yes, --url, a pipe, CI, a coding agent) is init's own setup, below.
+if (process.argv[2] === "init" && initOpensStart(process.argv.slice(3), { input: process.stdin, output: process.stdout })) {
+  await browserFirst([]);
+  const { liveStartDeps, runStart } = await import("./start-command.ts");
+  await exitWhenWritten(await runStart({ ...liveStartDeps(VERSION), setUp: (site, ai) => agentSetupFor(process.cwd(), site, ai) }));
 }
 
 // init parses its own words and asks its own questions, so it goes before the flags of learn and diff.
@@ -929,10 +938,7 @@ const noCodeHere = !hasAppCode(codeRoot);
 let servedElsewhere: string | undefined;
 if (local) servedElsewhere = servedFromElsewhere(Number(start.port || 80), process.cwd(), await listeners().catch(() => []));
 /** A folder as the person knows it: their home folder as ~. */
-const homeShort = (path: string) => {
-  const home = homedir();
-  return home && (path === home || path.startsWith(`${home}${sep}`)) ? `~${path.slice(home.length)}` : path;
-};
+const homeShort = (path: string) => homeOf(path, homedir());
 /** Said at the first screen, once the address has answered: an address that doesn't answer is the thing to say first. */
 let codeWarned = false;
 const warnAboutCode = () => {

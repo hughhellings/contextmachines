@@ -40,14 +40,15 @@ describe("help", () => {
     assert.match(r.stdout, /^ {2}accounts +the test accounts a run signs in as/m);
     assert.match(run(["help", "accounts"]).stdout, /npx contextmachines accounts \[mine <host>/, "its usage is in its own help");
   });
-  it("--help is short: one line a command, start, test and init first, then More", () => {
+  it("--help is short: one line a command, init (the guided setup), start and test first, then More", () => {
     const r = run(["--help"]);
     assert.equal(r.status, 0);
     const start = r.stdout.indexOf("Start here:");
     const more = r.stdout.indexOf("More:");
     assert.ok(start > 0 && more > start, r.stdout);
     const names = (from: number, to: number) => [...r.stdout.slice(from, to).matchAll(/^ {2}([a-z]+) {2,}/gm)].map((m) => m[1]);
-    assert.deepEqual(names(start, more), ["start", "test", "init"]);
+    assert.deepEqual(names(start, more), ["init", "start", "test"]);
+    assert.match(r.stdout, /^ {2}init +the guided setup/m);
     assert.deepEqual(names(more, r.stdout.indexOf("Environment:")), ["ui", "mcp", "accounts", "learn", "diff", "doctor"]);
     assert.match(r.stdout, /npx contextmachines help <command>/);
     assert.ok(r.stdout.trim().split("\n").length <= 30, `${r.stdout.split("\n").length} rows`);

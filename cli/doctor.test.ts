@@ -66,13 +66,13 @@ describe("doctor", () => {
     const away = join(home, "Desktop");
     mkdirSync(away);
     const outside = await doctorChecks(ready({ cwd: away }));
-    assert.match(outside.at(-1)!.what, /This folder isn't a project: results go to ~\/\.contextmachines$/);
+    assert.match(outside.at(-1)!.what, /This folder isn't a project: results go to ~[\\/]\.contextmachines$/);
     assert.match(outside.at(-1)!.fix!, /npx contextmachines init/);
     const app = join(home, "app");
     mkdirSync(app);
     writeFileSync(join(app, "package.json"), "{}");
     const inside = await doctorChecks(ready({ cwd: app }));
-    assert.match(inside.at(-1)!.what, /This folder is a project: results go to ~\/app\/contextmachines$/);
+    assert.match(inside.at(-1)!.what, /This folder is a project: results go to ~[\\/]app[\\/]contextmachines$/);
     assert.equal(await runDoctor(screen(), ready({ cwd: away })), 0);
   });
 

@@ -1376,7 +1376,7 @@ describe("the command line", () => {
     assert.match(run(["qqqqqq"]).err, /There's no command "qqqqqq"\. \(add --help for usage\)\n {2}Try: npx contextmachines learn https:\/\/yourapp\.com\n/);
   });
   it("lists init and --verbose where people look", () => {
-    assert.match(run(["--help"]).out, /init +set up this project/);
+    assert.match(run(["--help"]).out, /init +the guided setup: your site, your first tests, your coding agent/);
     assert.match(run(["learn", "--help"]).out, /--verbose +list every screen under its part, and end with the\s+full summary/);
     assert.match(run(["help", "init"]).out, /--url <address>/);
   });

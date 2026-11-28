@@ -4,6 +4,9 @@
  *
  *   1. the site, checked that it loads
  *   2. the AI that runs the tests (what's found here, the free one first)
+ *      then what you want to do (StartRoutes): test the site (below, the first and the default), find
+ *      what's broken (learn), set up your coding agent (init --yes's agent files), run the tests on
+ *      every change (the GitHub workflow of step 5) or use it in your browser (ui)
  *   3. what a visitor can do there (the tasks `test --suggest` suggests), pick some
  *   4. the picked ones run (the `test --pick` path), one result line each
  *   5. what was saved, and how to run it again; a GitHub workflow, after a yes; then one "Next:" line
@@ -13,13 +16,16 @@
  * never posted to. Esc or Ctrl-C at any point stops, saying what was kept. Anything else (a pipe, CI,
  * NO_COLOR, an agent) gets the plain help instead: questions need a person at a terminal.
  */
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { answered, confirm, end, multiselect, oneRow, rail, railRaw, room, select, Stopped, text, title, type Io, type Option, type PromptInput, type PromptOutput } from "./prompts.ts";
 import { publicUrl, redact, startUrl } from "./report.ts";
-import { CONFIG_FILE, detectAi, projectIdentity, readProjectConfig, saveAddress } from "./init.ts";
-import { agentCalling, colors, colorWanted, LiveRow, linked, linksWanted, safe, seconds, wrapTo, type Colors, type Links } from "./term.ts";
+import { agentSetupFor, CONFIG_FILE, detectAi, projectIdentity, readProjectConfig, saveAddress } from "./init.ts";
+import { agentCalling, colors, colorWanted, LiveRow, linked, linksWanted, padTo, safe, seconds, wrapTo, type Colors, type Links } from "./term.ts";
+import { introWanted, playIntro, type IntroEnd } from "./intro.ts";
+import type { AgentSetup } from "./init.ts";
 import type { GuidedHooks, Task, TaskEntry } from "./test-tasks.ts";
 import type { TestResult } from "../packages/scanner/src/tester/types.ts";
 import { asksForLink } from "./result-view.ts";
@@ -27,9 +33,9 @@ import { defaultOut, inProject } from "./where.ts";
 import { vagueGoal } from "../packages/scanner/src/tester/goalcheck.ts";
 
 export const START_ABOUT =
-  "Asks four questions and runs your first tests: your site (checked that it loads), the AI that runs the tests, then a few things a visitor can do there to pick from. Each picked one runs as a signed-out visitor, under the same safety rules as test; each that passes is saved, to run again any time with npx contextmachines test. Last, it can add a GitHub workflow so they run on every change. It asks only in a terminal: in a pipe, CI, with NO_COLOR or from a coding agent, plain npx contextmachines prints the help.";
+  "Asks your site (checked that it loads) and the AI to use (not asked when only one is found), then what you want to do: test your site, find what's broken (as learn does), set up your coding agent (as init --yes does, keeping your files), run your tests on every change (a GitHub workflow) or use it in your browser (as ui does). To test your site, it suggests a few things a visitor can do there to pick from. Each picked one runs as a signed-out visitor, under the same safety rules as test; each that passes is saved, to run again any time with npx contextmachines test. Last, it can add a GitHub workflow so they run on every change. npx contextmachines init is the same, and then offers to set the project up for your coding agent. It asks only in a terminal: in a pipe, CI, with NO_COLOR or from a coding agent, plain npx contextmachines prints the help.";
 export const START_EXIT_MEANINGS: [number, string][] = [
-  [0, "every picked test passed (or nothing was picked)"],
+  [0, "every picked test passed (or nothing was picked); for Find what's broken and Use it in my browser, learn's and ui's own exit codes"],
   [1, "a picked test failed"],
   [2, "no terminal to ask in: a pipe, CI, NO_COLOR or a coding agent"],
   [3, "it couldn't go on: no AI found, the site didn't load, or no task could be suggested"],
@@ -49,6 +55,15 @@ const AGAIN = "npx contextmachines test";
 /** Whether the guided start may ask: a person at a terminal, with no CI, NO_COLOR, dumb terminal or agent. */
 export function guidedWanted(io: { input: { isTTY?: boolean }; output: { isTTY?: boolean } }, env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(io.input.isTTY) && Boolean(io.output.isTTY) && !env.CI && !env.NO_COLOR && env.TERM !== "dumb" && !agentCalling(env);
+}
+
+/**
+ * Whether `init` opens the guided start: plain init (nothing after it) for a person at a terminal, not
+ * in CI, a dumb terminal or a coding agent. NO_COLOR only takes the colour away. Anything else (--yes,
+ * --url, an address, a pipe) keeps init's own setup, which needs no tests.
+ */
+export function initOpensStart(args: readonly string[], io: { input: { isTTY?: boolean }; output: { isTTY?: boolean } }, env: NodeJS.ProcessEnv = process.env): boolean {
+  return args.length === 0 && Boolean(io.input.isTTY) && Boolean(io.output.isTTY) && !env.CI && env.TERM !== "dumb" && !agentCalling(env);
 }
 
 /** An AI found on this machine, as `--ai` takes it. */
@@ -94,7 +109,42 @@ export interface StartDeps {
   saveUrl?(url: string): void;
   /** The workflow's text for this site, or nothing when it isn't shipped. */
   workflowText?(url: string): string | undefined;
+  /** Whether tests are saved where the workflow runs them from; without it, contextmachines/tests in cwd. */
+  hasSavedTests?(): boolean;
+  /** The brand intro, drawn where the title goes: the live start's only (see intro.ts). */
+  intro?(io: Io, env: NodeJS.ProcessEnv): Promise<IntroEnd>;
+  /**
+   * The coding-agent setup to offer last, for this site and AI (init's guided setup): one yes/no,
+   * Yes by default. Without it the question isn't asked.
+   */
+  setUp?(site: string, ai: string): AgentSetup | undefined;
+  /**
+   * The other things the start can do, asked after the site and the AI ("What do you want to do?").
+   * Without it there's no menu: the start goes straight to testing the site.
+   */
+  menu?: StartRoutes;
 }
+
+/** What each of the menu's choices hands on to: the commands that already do it. */
+export interface StartRoutes {
+  /** Find what's broken: explore the site and write the fix list, as `learn <site> --ai <ai>` does. Its exit code is the start's. */
+  learn(site: string, ai: string): Promise<number>;
+  /** Set up my coding agent: what init --yes writes for coding agents, keeping the files that are there. */
+  agentSetup(site: string, ai: string): AgentSetup | undefined;
+  /** Use it in my browser: the app on this machine, as `ui --url <site> --ai <ai>`. Its exit code is the start's. */
+  openUi(site: string, ai: string): Promise<number>;
+}
+
+export type UseCase = "test" | "fix" | "agent" | "ci" | "browser";
+export const USE_CASE_Q = "What do you want to do?";
+/** The menu after the site and the AI, the first chosen to begin with. */
+export const USE_CASES: readonly Option<UseCase>[] = [
+  { value: "test", label: "Test my site", hint: "pick what a visitor does, and run it" },
+  { value: "fix", label: "Find what's broken", hint: "explore the site and write the fix list" },
+  { value: "agent", label: "Set up my coding agent", hint: "Claude Code, Cursor or Codex: MCP server and agent files" },
+  { value: "ci", label: "Run my tests on every change", hint: "add a GitHub workflow" },
+  { value: "browser", label: "Use it in my browser", hint: "open the app on this machine" },
+];
 
 /** An address as the person sees it: the origin alone when that's all it is. */
 const addressOf = (url: URL) => (url.pathname === "/" && !url.search && !url.hash ? url.origin : String(url));
@@ -136,8 +186,10 @@ const sentence = (t: string) => {
 
 /** A path or address that opens when clicked, where the terminal takes links; else as it is. */
 function link(path: string, links: Links | undefined, cwd: string): string {
-  const near = path.startsWith(cwd + "/") ? path.slice(cwd.length + 1) : path;
-  return links ? linked(pathToFileURL(path).href, near) : near;
+  // Relative to here when inside it, with this OS's separators ("\\" on Windows); else the whole path.
+  const rel = relative(cwd, path);
+  const near = rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : path;
+  return links ? linked(links.file(path), near) : near;
 }
 
 /** A task's result: its mark and verdict, the goal wrapped beside it; for anything but a pass, why and its report. */
@@ -166,10 +218,14 @@ export function resultLines(entry: TaskEntry, c: Colors, columns: number, links?
   return lines;
 }
 
-/** The one thing to do next, once tests are saved: set the project up, or run them again where it is. */
-export function nextStep(cwd: string, home?: string): string {
+/**
+ * The one thing to do next, once tests are saved: run them again where the project is set up; else
+ * set it up for this site (init --yes needs no second run of the tests), or go to the app's folder.
+ */
+export function nextStep(cwd: string, home?: string, site?: string): string {
   if (existsSync(join(cwd, CONFIG_FILE))) return `${AGAIN}, to run them again`;
-  return inProject(cwd, home) ? "npx contextmachines init, to set up this project" : "npx contextmachines init in your app's folder, to set it up";
+  const setUp = `npx contextmachines init --yes${site ? ` --url ${publicUrl(site)}` : ""}`;
+  return inProject(cwd, home) ? `${setUp}, to set up this project` : `${setUp} in your app's folder, to set it up`;
 }
 const nextLine = (command: string, c: Colors) => `Next: ${c.cyan(command)}`;
 
@@ -219,7 +275,9 @@ export async function runStart(deps: StartDeps): Promise<number> {
     return 130;
   };
 
+  const intro = deps.intro ? await deps.intro(io, env) : "off";
   title(io, `contextmachines ${deps.version}`, "· test your site in a minute");
+  if (intro === "stopped") return stopped();
 
   try {
     // 1. The site.
@@ -231,7 +289,7 @@ export async function runStart(deps: StartDeps): Promise<number> {
     await text(io, siteQ, {
       initial: deps.savedUrl() ?? "",
       placeholder: "https://yoursite.com",
-      hint: "Its address: a live site, a staging one, or localhost:3000",
+      hint: "A live site, a staging one, or localhost:3000",
       working: "Checking it loads…",
       check: async (typed) => {
         if (!typed) return "Type your site's address, like https://yoursite.com or localhost:3000.";
@@ -265,14 +323,65 @@ export async function runStart(deps: StartDeps): Promise<number> {
     const ais = await deps.findAis();
     if (!ais.length) {
       answered(io, aiQ, ["None found on this machine."]);
-      end(io, "Sign in to Claude Code (run claude) or Codex (run codex login), or set ANTHROPIC_API_KEY, then run npx contextmachines again. Nothing was changed.");
+      const setUpInstead = deps.setUp ? " To set the folder up without tests: npx contextmachines init --yes" : "";
+      end(io, `Sign in to Claude Code (run claude) or Codex (run codex login), or set ANTHROPIC_API_KEY, then run npx contextmachines${deps.setUp ? " init" : ""} again. Nothing was changed.${setUpInstead}`);
       return 3;
     }
     const saved = deps.savedAi?.();
     const first = Math.max(0, ais.findIndex((a) => a.choice === saved));
     const options: Option<string>[] = ais.map((a) => ({ value: a.choice, label: a.label, hint: aiNote(a.choice) }));
-    const ai = await select(io, aiQ, options, first);
-    answered(io, aiQ, [ai.label]);
+    // One found: nothing to choose, so it's said, not asked.
+    const ai = options.length === 1 ? options[0]! : await select(io, aiQ, options, first);
+    answered(io, aiQ, [options.length === 1 ? `${ai.label} (${ai.hint})` : ai.label]);
+
+    // The coding agent: one yes for every file init --yes writes. Only in a project: from the home
+    // folder one Enter would edit the coding agents' own global files. Esc or Ctrl-C here is a stop,
+    // never a no that leads on. Init asks it last, after the tests; the menu's third choice asks it alone.
+    const setUp = async (planFor: StartDeps["setUp"] = deps.setUp): Promise<"done" | "no" | "stopped" | "elsewhere"> => {
+      if (!inProject(cwd, deps.home)) {
+        rail(io, `To set up your coding agent, run npx contextmachines init --yes --url ${publicUrl(site)} in your app's folder.`);
+        return "elsewhere";
+      }
+      const plan = planFor?.(site, ai.value);
+      if (!plan) return "done";
+      const setUpQ = "Set up this project for your coding agent?";
+      for (const warning of plan.warnings) rail(io, `! ${warning}`, c.yellow);
+      if (!plan.changes.length) {
+        answered(io, setUpQ, ["Already set up"]);
+        return "done";
+      }
+      rail(io, "The MCP server, the skill and the map. Your own files keep what they hold:", c.dim);
+      const wide = Math.max(...plan.changes.map((ch) => ch.path.length));
+      for (const ch of plan.changes) railRaw(io, c.dim(oneRow(`  ${padTo(ch.verb, 6)} ${padTo(ch.path, wide)}  ${ch.why}`, room(io))));
+      rail(io);
+      const yes = await confirm(io, setUpQ, true).catch((error) => { if (error instanceof Stopped) return undefined; throw error; });
+      if (yes === undefined) return "stopped";
+      if (!yes) {
+        answered(io, setUpQ, ["No: nothing written"]);
+        return "no";
+      }
+      const done = plan.apply();
+      const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+      answered(io, setUpQ, [done.failed ? `Couldn't write ${done.failed}. ${files(done.applied)} written before it.` : `Yes: ${files(done.applied)} set up`]);
+      return "done";
+    };
+    // The GitHub workflow, written once it's wanted: never over one that's there.
+    const workflow = join(cwd, WORKFLOW_PATH);
+    const writeWorkflow = (words: string) => {
+      mkdirSync(dirname(workflow), { recursive: true });
+      writeFileSync(workflow, words, { flag: "wx" });
+      const startFirst = isLocal(site)
+        ? ` First, in that file, fill in the step that starts your app: in GitHub nothing answers at ${hostOf(site)} until it does, so every run would fail.`
+        : "";
+      rail(io, `Wrote ${link(workflow, links, cwd)}.${startFirst} Commit it with contextmachines/tests/, and add ANTHROPIC_API_KEY as a repository secret if a test needs healing (a replay needs no AI; ai-max-tokens in that file is the most tokens the AI may take).`);
+    };
+
+    // What to do, where the start can hand on to each choice: testing the site goes on below.
+    if (deps.menu) {
+      const use = await select(io, USE_CASE_Q, USE_CASES, 0);
+      answered(io, USE_CASE_Q, [use.label]);
+      if (use.value !== "test") return await elsewhere(use.value, deps.menu);
+    }
 
     // 3. What a visitor can do.
     const host = hostOf(site);
@@ -382,39 +491,112 @@ export async function runStart(deps: StartDeps): Promise<number> {
     rail(io);
     if (site !== deps.savedUrl()) deps.saveUrl?.(site);
 
+    // Where the reports are, once: the folder that holds each run's report.html.
+    const reported = entries.find((e) => e.report)?.report;
+    const reportsLine = () => {
+      if (reported) rail(io, `Reports: ${link(dirname(dirname(reported)), links, cwd)}`);
+    };
+
     // 5. What was kept.
     const kept = entries.filter((e) => e.saved).length;
     if (!kept) {
       rail(io, "Nothing saved: a test is saved once it passes. Read the reports above, then run npx contextmachines again, or give a goal yourself.");
+      reportsLine();
+      if (deps.setUp) {
+        rail(io);
+        if ((await setUp()) === "stopped") return stopped("No agent files were written.");
+      }
       end(io, nextLine(`npx contextmachines test "<what a visitor does>" --url ${publicUrl(site)}`, c));
       return outcome.exit;
     }
     rail(io, `Saved ${kept}. Run them again any time: ${AGAIN}`);
-    const finish = () => {
-      end(io, nextLine(nextStep(cwd, deps.home), c));
+    reportsLine();
+    // The workflow question ends on a blank rail row of its own.
+    let railed = false;
+    // Ctrl-C or Esc at the workflow question: under init a stop, so no further question is asked.
+    let stoppedAt = false;
+    const keptStop = "Your saved tests are kept; nothing else was written.";
+    const finish = async () => {
+      let next: string | undefined;
+      if (deps.setUp) {
+        if (stoppedAt) return stopped(keptStop);
+        if (!railed) rail(io);
+        const said = await setUp();
+        if (said === "stopped") return stopped(keptStop);
+        // Declined, or said where to do it instead: the next step isn't the setup again.
+        if (said !== "done") next = `${AGAIN}, to run them again`;
+      }
+      end(io, nextLine(next ?? nextStep(cwd, deps.home, site), c));
       const box = starBox(c, room(io) + 4, links);
       if (box && guidedWanted({ input: deps.input, output: deps.output }, env) && colorWanted(deps.output, env)) deps.output.write(`\n${box.join("\n")}\n\n`);
       return outcome.exit;
     };
-    const workflow = join(cwd, WORKFLOW_PATH);
     const words = deps.workflowText?.(site);
     if (words && existsSync(join(cwd, ".git")) && !existsSync(workflow)) {
       rail(io);
       const wfQ = "Add a GitHub workflow so they run on every change?";
       // Esc or Ctrl-C here means no: the tests are already saved, so "nothing was changed" would be untrue.
-      const yes = await confirm(io, wfQ, false).catch((error) => { if (error instanceof Stopped) return false; throw error; });
+      const yes = await confirm(io, wfQ, false).catch((error) => {
+        if (!(error instanceof Stopped)) throw error;
+        stoppedAt = true;
+        return false;
+      });
+      if (stoppedAt && deps.setUp) return finish();
       answered(io, wfQ, [yes ? "Yes" : "No"]);
+      railed = true;
       if (yes) {
-        mkdirSync(dirname(workflow), { recursive: true });
-        writeFileSync(workflow, words, { flag: "wx" });
-        const startFirst = isLocal(site)
-          ? ` First, in that file, fill in the step that starts your app: in GitHub nothing answers at ${hostOf(site)} until it does, so every run would fail.`
-          : "";
-        rail(io, `Wrote ${link(workflow, links, cwd)}.${startFirst} Commit it with contextmachines/tests/, and add ANTHROPIC_API_KEY as a repository secret if a test needs healing (a replay needs no AI; ai-max-tokens in that file is the most tokens the AI may take).`);
+        writeWorkflow(words);
         rail(io);
       }
     }
-    return finish();
+    return await finish();
+
+    /** The menu's other choices: each hands on to what already does it, and its end is the start's. */
+    async function elsewhere(use: Exclude<UseCase, "test">, routes: StartRoutes): Promise<number> {
+      const shown = publicUrl(site);
+      if (use === "fix") {
+        end(io, `Exploring ${safe(hostOf(site))}, as npx contextmachines learn ${shown} does:`);
+        return await routes.learn(site, ai.value);
+      }
+      if (use === "browser") {
+        end(io, `Opening the app with ${safe(hostOf(site))} in its address box, as npx contextmachines ui does:`);
+        return await routes.openUi(site, ai.value);
+      }
+      if (use === "agent") {
+        const said = await setUp(routes.agentSetup);
+        if (said === "stopped") return stopped();
+        if (said === "elsewhere") {
+          end(io, "Nothing was changed.");
+          return 3;
+        }
+        if (said === "no") {
+          end(io, "Nothing was changed.");
+          return 0;
+        }
+        end(io, nextLine(`npx contextmachines learn ${shown}, to write the map your coding agent reads`, c));
+        return 0;
+      }
+      // Run my tests on every change: the workflow the start offers after tests, written at once.
+      const yml = deps.workflowText?.(site);
+      if (!yml) {
+        end(io, "This copy of Context Machines has no workflow to add. Nothing was changed.");
+        return 3;
+      }
+      if (!existsSync(join(cwd, ".git"))) {
+        end(io, "This folder isn't a git repository, so GitHub won't run it. Run npx contextmachines in your app's folder and choose this again. Nothing was changed.");
+        return 3;
+      }
+      if (existsSync(workflow)) {
+        end(io, `${link(workflow, links, cwd)} is already there. Nothing was changed.`);
+        return 0;
+      }
+      writeWorkflow(yml);
+      rail(io);
+      // It runs the saved tests: where none are saved yet, testing the site comes first.
+      const saved = deps.hasSavedTests ? deps.hasSavedTests() : existsSync(join(cwd, "contextmachines", "tests"));
+      end(io, nextLine(saved ? "commit it and push: the tests run on every pull request" : "npx contextmachines, then Test my site, to save the tests it runs", c));
+      return 0;
+    }
   } catch (error) {
     if (error instanceof Stopped) return stopped();
     throw error;
@@ -540,5 +722,38 @@ export function liveStartDeps(version: string): StartDeps {
     },
     saveUrl: (url) => saveAddress(process.cwd(), url),
     workflowText: (url) => workflowFor(url),
+    hasSavedTests: () => existsSync(testsDir),
+    intro: async (io, env) => (introWanted(io, env) ? playIntro(io) : "off"),
+    menu: {
+      learn: (site, ai) => ownCommand(menuArgs("learn", site, ai)),
+      agentSetup: (site, ai) => agentSetupFor(process.cwd(), site, ai),
+      openUi: (site, ai) => ownCommand(menuArgs("ui", site, ai)),
+    },
   };
+}
+
+/**
+ * The arguments the menu's learn and ui are run with: the site as it was typed, never the redacted
+ * address that is printed (a token, a sign-in or an id in it is part of where to go).
+ */
+export function menuArgs(command: "learn" | "ui", site: string, ai: string): string[] {
+  return command === "learn" ? ["learn", site, "--ai", ai] : ["ui", "--url", site, "--ai", ai];
+}
+
+/**
+ * One of this CLI's own commands, run as typed, in this terminal; its exit code back. Ctrl-C reaches
+ * it on its own (each says what it kept), so this one waits for it instead of stopping first.
+ */
+export function ownCommand(args: readonly string[], cli = process.argv[1]!): Promise<number> {
+  return new Promise((done) => {
+    const wait = () => {};
+    process.on("SIGINT", wait);
+    const child = spawn(process.execPath, [cli, ...args], { stdio: "inherit" });
+    const over = (code: number) => {
+      process.off("SIGINT", wait);
+      done(code);
+    };
+    child.on("error", () => over(3));
+    child.on("close", (code, signal) => over(code ?? (signal === "SIGINT" ? 130 : 3)));
+  });
 }
