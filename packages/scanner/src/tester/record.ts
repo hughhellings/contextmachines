@@ -4,6 +4,18 @@
  * where it can be, and the command handles its own signals.
  */
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+
+/**
+ * Removes a scratch folder, never failing the run: on Windows the browser can still hold the video
+ * file for a moment after it closes (EPERM, EBUSY), so it retries briefly, then leaves it.
+ */
+export function tidyAway(dir: string, rm: typeof rmSync = rmSync): void {
+  try {
+    rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch {
+    // A leftover scratch folder is harmless; a crashed run is not.
+  }
+}
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
@@ -135,7 +147,7 @@ export interface RecordOptions {
 export async function record(dir: string, b: Browser, o: RecordOptions = {}): Promise<Recording> {
   mkdirSync(dir, { recursive: true });
   const videoDir = join(dir, ".video");
-  rmSync(videoDir, { recursive: true, force: true });
+  tidyAway(videoDir);
   const context = await b.newContext({
     ...sizeOptions(o.viewport),
     ...placeOptions(o.place),
@@ -154,7 +166,8 @@ export async function record(dir: string, b: Browser, o: RecordOptions = {}): Pr
   if (o.openingCard) {
     await page.setContent(o.openingCard).catch(() => {});
     // Waited until the card has been painted (two frames drawn), so nothing set up after it can come before its first frame.
-    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))).catch(() => {});
+    // Bounded: a page that isn't drawing (hidden, or closed by a Stop) never holds the run up.
+    await Promise.race([page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))).catch(() => {}), new Promise<void>((r) => setTimeout(r, 1000).unref?.())]);
   }
   const cover = o.noMedia || !o.cover ? undefined : await Cover.attach(page, { ...(o.fields ? { fields: o.fields } : {}), hosts: o.coverHosts ?? [] });
   const begun = Date.now();
@@ -197,7 +210,7 @@ export async function record(dir: string, b: Browser, o: RecordOptions = {}): Pr
           saved = undefined;
         }
       }
-      rmSync(videoDir, { recursive: true, force: true });
+      tidyAway(videoDir);
       return saved;
     },
   };

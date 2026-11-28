@@ -265,8 +265,8 @@ describe("2b. the notes hint names the file this site's notes are read from", ()
     assert.equal(hostNotesPathFor(out, away.url), notesPathForSite(out, away));
     assert.match(notesForSite(out, away).notes, /Save button is under More/);
     const nudge = notesNudge({ verdict: "not_sure", steps: [{ verdict: "not_sure", reason: "The page said: Please choose an account first." }] }, notesPathForSite(out, away)) ?? "";
-    assert.match(nudge, /sites\/site\.com\/context\.md/);
-    assert.doesNotMatch(nudge, /contextmachines\/context\.md/);
+    assert.match(nudge, /sites[\\/]site\.com[\\/]context\.md/);
+    assert.doesNotMatch(nudge, /contextmachines[\\/]context\.md/);
   });
   it("the command's hint uses that file, not context.md, for the run's site", () => {
     const src = readFileSync(fileURLToPath(new URL("./test-command.ts", import.meta.url)), "utf8");
