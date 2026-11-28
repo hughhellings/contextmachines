@@ -67,6 +67,7 @@ import { runOverlays, runScreens } from "./app/ui/run/index.ts";
 import { startPracticeSite } from "./app/sites/index.ts";
 import { blockedResult, createApp, macNotify, type AppItemFields, type AppOptions } from "./app/wire.ts";
 
+const __d = (w: string) => { if (process.env.CM_DEBUG_STOP) process.stderr.write(`[stop ${Date.now() % 100000}] ${w}\n`); };
 export interface UiOptions {
   /** Tries after a FAIL or NOT SURE that changed nothing (as test runners retry): a pass after one is FLAKY. Default 1; 0 turns it off. */
   retries?: number;
@@ -245,7 +246,9 @@ export async function startUi(o: UiOptions): Promise<UiServer> {
       } catch (error) {
         emit({ type: "error", words: j.abort.signal.aborted ? "Stopped." : redact(o.mask(error instanceof Error ? error.message.split("\n")[0]! : String(error))) });
       } finally {
+        __d("begin: finally");
         await j.browser?.close().catch(() => {});
+        __d("begin: browser closed");
         if (job === j) job = undefined;
         emit({ type: "busy", busy: null });
         finish();
@@ -627,7 +630,9 @@ export async function startUi(o: UiOptions): Promise<UiServer> {
             },
           }))));
         } catch (error) {
+          __d("run: caught " + (error instanceof Error ? error.message.slice(0, 80) : String(error)));
           await cast?.stop();
+          __d("run: cast stopped");
           if (j.abort.signal.aborted) {
             emit({ type: "notrun", id: t.id, words: STOPPED_BY_YOU });
             entries.push({ task, n, notRun: STOPPED_BY_YOU, ms: Date.now() - t0 });
@@ -705,10 +710,14 @@ export async function startUi(o: UiOptions): Promise<UiServer> {
   const stop = async () => {
     const j = job;
     if (!j) return false;
+    __d("stop: abort");
     j.abort.abort();
     // A hard stop: the browser is closed now, whatever it was doing.
+    __d("stop: closing browser " + Boolean(j.browser));
     await j.browser?.close().catch(() => {});
+    __d("stop: browser closed, waiting done");
     await j.done;
+    __d("stop: done");
     return true;
   };
 
