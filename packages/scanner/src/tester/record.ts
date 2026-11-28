@@ -199,14 +199,11 @@ export async function record(dir: string, b: Browser, o: RecordOptions = {}): Pr
     },
     async finish() {
       const video = page.video();
-      if (process.env.CM_DEBUG_STOP) process.stderr.write(`[stop ${Date.now() % 100000}] finish: closing context\n`);
       await context.close().catch(() => {});
-      if (process.env.CM_DEBUG_STOP) process.stderr.write(`[stop ${Date.now() % 100000}] finish: context closed\n`);
       let saved: string | undefined;
       if (video) {
         try {
           const path = await video.path();
-          if (process.env.CM_DEBUG_STOP) process.stderr.write(`[stop ${Date.now() % 100000}] finish: video path\n`);
           renameSync(path, join(dir, VIDEO_FILE));
           saved = VIDEO_FILE;
         } catch {

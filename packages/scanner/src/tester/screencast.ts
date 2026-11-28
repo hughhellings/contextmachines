@@ -7,6 +7,16 @@
 import type { CDPSession, Page } from "playwright";
 import { maskOptions, SECURE_FIELDS, type SecretFields } from "./maskshot.ts";
 
+/** How long stopping the live screen waits on the browser before letting go, ms. */
+export const STOP_WAIT_MS = 2000;
+
+/** Waits for `p` to settle, but never longer than `ms`; its failure is ignored. */
+export async function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([p.then(() => {}, () => {}), new Promise<void>((r) => { timer = setTimeout(r, ms); })]);
+  if (timer) clearTimeout(timer);
+}
+
 export interface Frame {
   /** The JPEG, base64. */
   jpeg: string;
@@ -136,8 +146,9 @@ export async function screencast(page: Page, onFrame: (frame: Frame) => void, o:
       stopped = true;
       if (ticker) clearInterval(ticker);
       if (quiet) clearInterval(quiet);
-      await session.send("Page.stopScreencast").catch(() => {});
-      await session.detach().catch(() => {});
+      // Bounded: once the browser is closed (a Stop), a CDP call can wait for an answer that never comes (Windows).
+      await settleWithin(session.send("Page.stopScreencast"), STOP_WAIT_MS);
+      await settleWithin(session.detach(), STOP_WAIT_MS);
     },
   };
 }
