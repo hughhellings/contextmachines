@@ -93,15 +93,16 @@ jobs:
 
   # The CLI's and the Action's own tests where people run them, and the built CLI started there.
   os:
-    name: CLI tests on ${{ matrix.os }}, shard ${{ matrix.shard }} of 3
+    name: CLI tests on ${{ matrix.os }}, shard ${{ matrix.shard }} of 5
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        # About 70 minutes of tests one at a time; macOS runs two at once (3 CPUs), Windows three.
-        shard: [1, 2, 3]
+        # About 110 minutes of tests one at a time; macOS runs two at once (3 CPUs), Windows three.
+        # Five shards keep the slowest, macOS, well inside the job's 45 minutes.
+        shard: [1, 2, 3, 4, 5]
     defaults:
       run:
         shell: bash
@@ -130,7 +131,7 @@ jobs:
             ' "$f" || { echo "::error file=cli/$f::cli/$f is not the root's $f (a link checked out as a file?)"; exit 1; }
           done
       - run: npm run build:snippet
-      - run: node --test --test-timeout=360000 --test-shard=${{ matrix.shard }}/3 cli/*.test.ts action/*.test.ts
+      - run: node --test --test-timeout=360000 --test-shard=${{ matrix.shard }}/5 cli/*.test.ts action/*.test.ts
       - name: The built CLI starts
         run: |
           npm run build
