@@ -27,6 +27,15 @@ export function underHome(dir: string, home: string, p: typeof path = path): boo
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
 }
 
+/**
+ * A path as it's shown: relative to `cwd` when inside it, with "/" between its folders on every OS (as it's typed,
+ * and as a guide written on Windows names its files elsewhere); else the whole path, as it is.
+ */
+export function nearPath(file: string, cwd: string, p: typeof path = path): string {
+  const rel = p.relative(cwd, file);
+  return rel && rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel) ? rel.split(p.sep).join("/") : file;
+}
+
 /** A folder as the person knows it: the home folder, or a folder in it, as ~ (matched as underHome does, any case on Windows). */
 export function homeShort(dir: string, home: string, p: typeof path = path): string {
   if (!home || !underHome(dir, home, p)) return dir;

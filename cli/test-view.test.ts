@@ -518,8 +518,9 @@ describe("whole runs: the planned view's hook changes no verdict, and --json is 
     assert.ok(![...keys].some((k) => /view|bullet|passesWhen/i.test(k)), [...keys].join(","));
     assert.doesNotMatch(out, /This test passes when|Passes when:/);
     // The views as they read on screen: CI turns colour on (term.ts colorWanted), and the words are what's checked.
+    // The site's badge (run-screen.ts badge) is "[127.0.0.1:port]" in plain text and " 127.0.0.1:port " in colour.
     const plainErr = stripVTControlCharacters(err);
-    assert.match(plainErr, /○ \[?127\.0\.0\.1:\d+\]? press Show welcome and check it says "Welcome aboard"\n {5}○ do {4}Click the Show welcome button\n/);
+    assert.match(plainErr, /○ (?:\[127\.0\.0\.1:\d+\]| 127\.0\.0\.1:\d+ ) press Show welcome and check it says "Welcome aboard"\n {5}○ do {4}Click the Show welcome button\n/);
     assert.match(plainErr, /\n {3}saved, replaying now\n/);
     assert.match(plainErr, /\n {3}✓ press Show welcome and check it says "Welcome aboard" [\d.]+s\n {5}✓ do {4}Show the welcome [\d.]+s · measured · replayed\n/);
   });

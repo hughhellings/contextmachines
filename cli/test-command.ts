@@ -48,7 +48,7 @@ import { exampleGoals, GOAL_CHECK_SCHEMA, GOAL_CHECK_SYSTEM, goalQuestion, testa
 import { pageVersion, publicUrl, redact, startUrl } from "./report.ts";
 import { liveWanted } from "./run-screen.ts";
 import { ask, colors, colorWanted, columnsOf, cut, linked, linksWanted, safe, seconds, tokenCount, wrapTo, type Colors, type Links } from "./term.ts";
-import { defaultOut, homeShort } from "./where.ts";
+import { defaultOut, homeShort, nearPath } from "./where.ts";
 import { answerLines, asksForLink, endLinkLine, footerLine, howWords, linkLines, passLine, quietLine, verdictBox, VERDICT_WORD } from "./result-view.ts";
 import { checksWords, eraseWritten, groupLine, headerLines, notCheckedParts, notPassedRows, pathLink, planLines, row, sectionLines, siteBadge, stepLine, stepsWords, stillNotChecked, tallyOf, testLines, testsWords, VALUE_COLUMN, type TreeEntry } from "./run-tree.ts";
 import { openerFor, openFile } from "./hand-off.ts";
@@ -1109,11 +1109,8 @@ export function writeRun(runsDir: string, runDir: string, result: TestResult, ex
   return { result: resultFile, report: reportFile, ...(result.video ? { video: join(runDir, result.video) } : {}) };
 }
 
-/** A path as it's printed: near the folder it's run from, or whole. */
-export const shown = (p: string) => {
-  const near = relative(process.cwd(), p);
-  return near && !near.startsWith("..") ? near : p;
-};
+/** A path as it's printed: near the folder it's run from, with "/" between its folders on every OS; or whole. */
+export const shown = (p: string) => nearPath(p, process.cwd());
 
 /**
  * The AI row's words: "on your Claude Code plan · 2 asks", "35.3k tokens · $0.0400", "replayed, no AI" or

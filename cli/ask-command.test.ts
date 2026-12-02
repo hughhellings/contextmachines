@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { RULES } from "../packages/scanner/src/tester/act.ts";
 import { writeSaved, type SavedStep } from "../packages/scanner/src/tester/cache.ts";
 import type { TestResult } from "../packages/scanner/src/tester/types.ts";
@@ -28,12 +29,15 @@ const result = (verdict: TestResult["verdict"], more: Partial<TestResult> = {}):
   ({ goal: "How much is the Pro plan?", url: SITE, verdict, steps: [], passed: 0, ms: 4200, startedAt: "", actions: 0, friction: [], ...more }) as TestResult;
 const ANSWER: TestResult["answer"] = { kind: "fact", text: "$12 a month", quotes: [{ text: "$12/mo", url: "http://localhost:9/pricing" }], url: "http://localhost:9/pricing" };
 
-/** What ask printed and gave back: its own lines and JSON, and its problems. */
+/**
+ * What ask printed and gave back: its own lines and JSON, and its problems, as plain words. Colour follows the
+ * environment (a CI log gets it, see colorWanted), so the words are compared without it.
+ */
 async function asked(argv: string[], hooks: Partial<Parameters<typeof runAskCommand>[1]> = {}): Promise<{ code: number; out: string; err: string }> {
   let out = "";
   let err = "";
   const code = await runAskCommand(argv, { help: () => "HELP\n", stdout: { write: (s: string) => (out += s) }, stderr: { write: (s: string) => (err += s) }, ...hooks });
-  return { code, out, err };
+  return { code, out: stripVTControlCharacters(out), err: stripVTControlCharacters(err) };
 }
 
 /** A question's run as test --question gives it: the argv it was handed, then this result told to ask. */

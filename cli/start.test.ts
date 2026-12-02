@@ -13,11 +13,12 @@ import { stripVTControlCharacters } from "node:util";
 import { confirm, multiselect, select, Stopped, text, type Io } from "./prompts.ts";
 import type { GuideDone } from "./guide-command.ts";
 import { ASK_NEITHER } from "./ask-command.ts";
-import { checkSite, guideOffer, guidedWanted, isLocal, nearPath, runStart, starLine, READ_AS_WORDS, routeIntent, workflowFor, WORKFLOW_PATH, type FoundAi, type RunOutcome, type StartDeps, type StartRoutes } from "./start-command.ts";
+import { checkSite, guideOffer, guidedWanted, isLocal, runStart, starLine, READ_AS_WORDS, routeIntent, workflowFor, WORKFLOW_PATH, type FoundAi, type RunOutcome, type StartDeps, type StartRoutes } from "./start-command.ts";
 import { notPassedRows, sectionLines, testLines } from "./run-tree.ts";
 import { taskTree } from "./test-tasks.ts";
 import type { AgentOffer, AgentSetup } from "./init.ts";
 import { colors } from "./term.ts";
+import { nearPath } from "./where.ts";
 import type { GuidedHooks, Task, TaskEntry } from "./test-tasks.ts";
 import type { PlannedStep, TestResult } from "../packages/scanner/src/tester/types.ts";
 
@@ -874,7 +875,7 @@ describe("its pieces", () => {
   });
   it("a report outside this folder shows its whole path, a look-alike sibling folder too", () => {
     const at = (report: string) => nearPath(report, resolve("/w"));
-    assert.ok(at(resolve("/w", "sub", "r.html")).endsWith(join("sub", "r.html")) && !at(resolve("/w", "sub", "r.html")).includes(resolve("/w")));
+    assert.ok(at(resolve("/w", "sub", "r.html")).endsWith("sub/r.html") && !at(resolve("/w", "sub", "r.html")).includes(resolve("/w")));
     assert.ok(at(resolve("/wx", "r.html")).endsWith(resolve("/wx", "r.html")));
     assert.ok(at(resolve("/r.html")).endsWith(resolve("/r.html")));
   });

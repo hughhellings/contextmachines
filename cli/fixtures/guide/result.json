@@ -1,0 +1,192 @@
+{
+  "goal": "Invite a teammate as an editor",
+  "url": "https://app.example.test/home",
+  "verdict": "pass",
+  "passed": 2,
+  "ms": 14200,
+  "startedAt": "2026-12-01T12:00:00.000Z",
+  "actions": 6,
+  "friction": [],
+  "passKind": "measured",
+  "endUrl": "https://app.example.test/team",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Open the team page",
+      "intent": "Go to the Team page from the top menu",
+      "check": {
+        "kind": "element_visible",
+        "role": "button",
+        "name": "Invite"
+      },
+      "verdict": "passed",
+      "ms": 4100,
+      "at": 0,
+      "actions": [
+        {
+          "label": "Opening https://app.example.test/home",
+          "at": 0.2,
+          "record": {
+            "kind": "open",
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/home",
+            "title": "Home · Acme",
+            "shot": "action-1-1.jpg"
+          }
+        },
+        {
+          "label": "Clicking on 'Team' link",
+          "at": 1.4,
+          "record": {
+            "kind": "click",
+            "target": {
+              "role": "link",
+              "name": "Team"
+            },
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/home",
+            "title": "Home · Acme",
+            "shot": "action-1-2.jpg"
+          }
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "title": "Invite a teammate",
+      "intent": "Invite a teammate by email as an editor",
+      "check": {
+        "kind": "text_visible",
+        "text": "Invite sent."
+      },
+      "verdict": "passed",
+      "ms": 10100,
+      "at": 4.1,
+      "actions": [
+        {
+          "label": "Clicking on 'Invite' button",
+          "at": 4.5,
+          "record": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Invite"
+            },
+            "box": {
+              "x": 32,
+              "y": 108,
+              "width": 67,
+              "height": 36
+            },
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/team",
+            "title": "Team · Acme",
+            "shot": "action-2-1.jpg"
+          }
+        },
+        {
+          "label": "Typing 'tovi.fixture@example.test' into 'Invite email' textbox",
+          "at": 5.9,
+          "error": "no element named 'Invite email' on the page",
+          "record": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Invite email"
+            },
+            "value": "{email}",
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/team",
+            "title": "Team · Acme"
+          }
+        },
+        {
+          "label": "Typing 'tovi.fixture@example.test' into 'Email' textbox",
+          "at": 6.8,
+          "record": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Email"
+            },
+            "value": "{email}",
+            "box": {
+              "x": 49,
+              "y": 209,
+              "width": 460,
+              "height": 34
+            },
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/team",
+            "title": "Team · Acme",
+            "shot": "action-2-2.jpg"
+          }
+        },
+        {
+          "label": "Choosing 'Editor' in 'Role' combobox",
+          "at": 8.2,
+          "record": {
+            "kind": "select",
+            "target": {
+              "role": "combobox",
+              "name": "Role"
+            },
+            "value": "Editor",
+            "box": {
+              "x": 49,
+              "y": 275,
+              "width": 460,
+              "height": 34
+            },
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/team",
+            "title": "Team · Acme",
+            "shot": "action-2-3.jpg"
+          }
+        },
+        {
+          "label": "Clicking on 'Send invite' button",
+          "at": 9.6,
+          "record": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Send invite"
+            },
+            "box": {
+              "x": 49,
+              "y": 324,
+              "width": 106,
+              "height": 36
+            },
+            "viewport": {
+              "width": 800,
+              "height": 500
+            },
+            "url": "https://app.example.test/team",
+            "title": "Team · Acme",
+            "shot": "action-2-4.jpg"
+          }
+        }
+      ]
+    }
+  ]
+}

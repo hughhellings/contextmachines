@@ -21,7 +21,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answered, confirm, end, multiselect, oneRow, RAIL, rail, railRaw, room, select, Stopped, text, title, type Io, type Option, type PromptInput, type PromptOutput } from "./prompts.ts";
 import { ASK_NEITHER, askWay } from "./ask-command.ts";
@@ -34,7 +34,7 @@ import type { AgentOffer, AgentSetup } from "./init.ts";
 import type { GuidedHooks, Task, TaskEntry } from "./test-tasks.ts";
 import type { GuideDone } from "./guide-command.ts";
 import type { TestResult } from "../packages/scanner/src/tester/types.ts";
-import { defaultOut, inProject } from "./where.ts";
+import { defaultOut, inProject, nearPath } from "./where.ts";
 import { vagueGoal } from "../packages/scanner/src/tester/goalcheck.ts";
 
 export const START_ABOUT =
@@ -260,12 +260,6 @@ const hostOf = (url: string) => {
     return url;
   }
 };
-
-/** A path as it's shown: relative to here when inside it, with this OS's separators ("\\" on Windows); else the whole path. */
-export function nearPath(path: string, cwd: string): string {
-  const rel = relative(cwd, path);
-  return rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : path;
-}
 
 /** A path or address that opens when clicked, where the terminal takes links; else as it is. */
 function link(path: string, links: Links | undefined, cwd: string): string {

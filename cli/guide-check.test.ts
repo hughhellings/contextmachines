@@ -627,7 +627,7 @@ describe("guide check --url: on another address (a deploy), each guide's path ke
 });
 
 /** The guides workflow people copy: its "Gather the redrafts" step's script, as the job runs it. */
-const WORKFLOW = join(import.meta.dirname, "..", "..", "ops", "oss", "examples", "github-action", "contextmachines-guides.yml");
+const WORKFLOW = join(import.meta.dirname, "..", "examples", "github-action", "contextmachines-guides.yml");
 const gatherScript = () => {
   const block = /- name: Gather the redrafts\n(?: {8}.*\n)*? {8}run: \|\n((?: {10}.*\n)+)/.exec(readFileSync(WORKFLOW, "utf8"))?.[1];
   assert.ok(block, "the workflow gathers the redrafts");
@@ -693,7 +693,7 @@ describe("a guide's saved test is its own, in its folder", () => {
     const suite = await cm(d, ["test", "--ai", "none", "--json"]);
     const ran = (JSON.parse(suite.out) as { tests: { file: string }[] }).tests.map((t) => t.file);
     assert.equal(ran.length, 1, suite.err + suite.out);
-    assert.ok(ran[0]!.endsWith(join("tests", basename(dirname(mine)), basename(mine))), String(ran[0]));
+    assert.ok(ran[0]!.endsWith(`tests/${basename(dirname(mine))}/${basename(mine)}`), String(ran[0]));
   });
 });
 

@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, join, win32 } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FORM_SEND, irreversiblePress, RULES, stepNames } from "../packages/scanner/src/tester/act.ts";
@@ -21,6 +21,7 @@ import { finalStop, guideOf } from "./guide-writer.ts";
 import { guideDirFor, guideGoal, guideJson, guideLines, guideName, guideSummary, guideTitle, guideVerdict, listGuides, runGuideCommand, type GuideDone } from "./guide-command.ts";
 import { colors } from "./term.ts";
 import { runTestCommand } from "./test-command.ts";
+import { nearPath } from "./where.ts";
 
 const cli = fileURLToPath(new URL("./contextmachines.ts", import.meta.url));
 const EMAIL = "jo.fixture@example.test";
@@ -72,12 +73,12 @@ const planned = (goal: string, steps: SavedStep[], at = origin) =>
 
 /**
  * The guide command in this process, as a person runs it in `d` (its folder: --dir d/contextmachines), with no AI:
- * what it wrote, and the lines it ends with (or, with --json, its JSON), paths shown from `d`.
+ * what it wrote, and the lines it ends with (or, with --json, its JSON), paths shown from `d` as the CLI shows them.
  */
 async function written(d: string, args: string[], runTest: typeof runTestCommand): Promise<{ code: number; out: string; done?: GuideDone }> {
   const got: { done?: GuideDone } = {};
   const code = await runGuideCommand([...args, "--dir", join(d, "contextmachines"), "--ai", "none"], { help: () => "", runTest, silent: true, report: (x) => (got.done = x) });
-  const shown = (p: string) => relative(d, p);
+  const shown = (p: string) => nearPath(p, d);
   const out = !got.done ? "" : args.includes("--json") ? JSON.stringify(guideJson(got.done, shown)) : guideLines(got.done, { c: colors(false), shown, again: "again" }).join("\n");
   return { code, out, ...(got.done ? { done: got.done } : {}) };
 }
@@ -114,6 +115,23 @@ describe("the words", () => {
     assert.equal(guideGoal("--allow-host=evil.com"), "Allow-host=evil.com");
     assert.equal(guideGoal(" - -how to invite a teammate"), "Invite a teammate");
     assert.equal(guideGoal("---"), "");
+  });
+});
+
+describe("a guide's paths as they're said, on Windows too", () => {
+  const here = "D:\\w";
+  const dir = win32.join(here, "contextmachines", "guides", "127.0.0.1-5000", "show-the-team");
+  const guide = { goal: "Show the team", url: "http://127.0.0.1:5000/", host: "127.0.0.1:5000", verdict: "pass", proven: true, status: "Proven on 2 December 2026", checkedAt: "", steps: [] } as unknown as GuideDone["guide"];
+  const done: GuideDone = { guide, exit: 0, dir, html: win32.join(dir, "guide.html"), md: win32.join(dir, "guide.md"), json: win32.join(dir, "guide.json"), copied: win32.join(here, "docs", "guides", "show-the-team"), test: win32.join(dir, "test.json") };
+  const shown = (p: string) => nearPath(p, here, win32);
+  it("relative to here, with / between folders: never a \\ in its paths, said or in --json", () => {
+    const lines = guideLines(done, { c: colors(false), shown, again: "again" }).join("\n");
+    assert.match(lines, /^ {2}Guide {2}contextmachines\/guides\/127\.0\.0\.1-5000\/show-the-team\/guide\.html · contextmachines\/guides\/127\.0\.0\.1-5000\/show-the-team\/guide\.md$/m);
+    assert.match(lines, /^ {2}Copied docs\/guides\/show-the-team$/m);
+    const files = guideJson(done, shown).files as Record<string, string>;
+    assert.deepEqual(files, { dir: "contextmachines/guides/127.0.0.1-5000/show-the-team", html: "contextmachines/guides/127.0.0.1-5000/show-the-team/guide.html", md: "contextmachines/guides/127.0.0.1-5000/show-the-team/guide.md", json: "contextmachines/guides/127.0.0.1-5000/show-the-team/guide.json", copied: "docs/guides/show-the-team", test: "contextmachines/guides/127.0.0.1-5000/show-the-team/test.json" });
+    // (Next names the guide by its folder's name, read by this OS's basename: here a Windows path isn't split.)
+    assert.doesNotMatch(lines.replace(/^ {2}Next .*$/m, "") + JSON.stringify(files), /\\/);
   });
 });
 
@@ -288,7 +306,7 @@ describe("guide, through the command and the real test run", { concurrency: 3 },
     assert.deepEqual(all.filter(leaks), []);
     const g = readGuide(d, goal);
     assert.ok(!leaks(JSON.stringify(g.json)), JSON.stringify(g.json));
-    assert.ok(g.json.test.endsWith(join(name, "test.json")), g.json.test);
+    assert.ok(g.json.test.endsWith(`${name}/test.json`), g.json.test);
   });
 
   it("--finish is an unknown option, refused before anything runs", async () => {

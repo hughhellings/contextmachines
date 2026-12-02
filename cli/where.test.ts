@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve, win32 } from "node:path";
 import { after, describe, it } from "node:test";
-import { defaultOut, homeShort, inProject, underHome } from "./where.ts";
+import { defaultOut, homeShort, inProject, nearPath, underHome } from "./where.ts";
 import { sessionKeptNote } from "./test-command.ts";
 
 const home = mkdtempSync(join(tmpdir(), "cm-where-"));
@@ -50,6 +50,26 @@ describe("where runs are kept", () => {
     assert.equal(homeShort("c:\\users\\RUNNER\\.contextmachines", h, win32), "~\\.contextmachines");
     assert.equal(homeShort("C:\\Users\\runner2\\x", h, win32), "C:\\Users\\runner2\\x");
     assert.equal(homeShort("D:\\proj", h, win32), "D:\\proj");
+  });
+});
+
+describe("a path as it's shown", () => {
+  it("relative to here, with / between its folders on any OS (Windows too); a path outside it whole", () => {
+    assert.equal(nearPath("/w/contextmachines/guides/a/guide.html", "/w", posix), "contextmachines/guides/a/guide.html");
+    assert.equal(nearPath("D:\\w\\contextmachines\\guides\\127.0.0.1-5000\\show-the-team\\guide.html", "D:\\w", win32), "contextmachines/guides/127.0.0.1-5000/show-the-team/guide.html");
+    assert.equal(nearPath("d:\\W\\docs\\guides\\show-the-team", "D:\\w", win32), "docs/guides/show-the-team", "any case on Windows");
+    assert.equal(nearPath("D:\\w\\g\\guide.md", "D:\\w", win32), "g/guide.md");
+  });
+  it("outside here, a look-alike sibling, another drive, here itself: the whole path, as it is", () => {
+    assert.equal(nearPath("/wx/r.html", "/w", posix), "/wx/r.html");
+    assert.equal(nearPath("/r.html", "/w", posix), "/r.html");
+    assert.equal(nearPath("/w", "/w", posix), "/w");
+    assert.equal(nearPath("D:\\wx\\r.html", "D:\\w", win32), "D:\\wx\\r.html");
+    assert.equal(nearPath("C:\\Users\\runner\\r.html", "D:\\w", win32), "C:\\Users\\runner\\r.html");
+    assert.equal(nearPath("D:\\w", "D:\\w", win32), "D:\\w");
+  });
+  it("a folder whose name starts with two dots is inside, not above", () => {
+    assert.equal(nearPath("D:\\w\\..cache\\r.html", "D:\\w", win32), "..cache/r.html");
   });
 });
 

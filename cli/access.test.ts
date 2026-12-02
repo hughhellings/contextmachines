@@ -476,12 +476,12 @@ describe("the auth bench's owner-access tasks (scripted brain)", () => {
 // The docs say what is built.
 
 describe("the README, its docs pages and PRIVACY.md", () => {
-  const readme = readFileSync(join(here, "README.md"), "utf8");
+  const readme = readFileSync(join(here, "..", "README.md"), "utf8");
   // The options table is in docs/test.md, and the detail of accounts and sign-in in docs/accounts.md.
-  // The docs folder sits beside this file here, and at the repository root once published.
-  const docsDir = existsSync(join(here, "docs")) ? join(here, "docs") : join(here, "..", "docs");
+  // The docs folder sits beside this file here, and at the repository root once published (the export points this there).
+  const docsDir = join(here, "..", "docs");
   const docs = [readme, ...readdirSync(docsDir).filter((f) => f.endsWith(".md")).map((f) => readFileSync(join(docsDir, f), "utf8"))].join("\n");
-  const privacy = readFileSync(join(here, "PRIVACY.md"), "utf8");
+  const privacy = readFileSync(join(here, "..", "PRIVACY.md"), "utf8");
   it("every test flag is in the options table of docs/test.md", async () => {
     const { TEST_OPTIONS } = await import("./test-command.ts");
     const options = readFileSync(join(docsDir, "test.md"), "utf8").split(/^## Options$/m)[1]?.split(/^## /m)[0] ?? "";

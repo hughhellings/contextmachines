@@ -15,7 +15,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { RULES } from "../packages/scanner/src/tester/act.ts";
 import type { SavedAnswer, SavedStep } from "../packages/scanner/src/tester/cache.ts";
 import { cacheGuideLine, guideLine } from "../packages/scanner/src/tester/goalline.ts";
@@ -84,7 +83,8 @@ function project(g: Asked = ITEM, o: { card?: boolean } = {}): string {
  * plan, replayed. Its exit code, what it printed, and the guide it wrote (none when it wrote none).
  */
 async function written(d: string, steps: SavedStep[], g: Asked = ITEM, answer?: SavedAnswer): Promise<{ code: number | null; printed: string; guide: Guide | undefined }> {
-  const at = (f: string) => JSON.stringify(fileURLToPath(new URL(f, import.meta.url)));
+  // A file:// address, not a path: Windows takes "D:\…" for an address of the scheme "d:".
+  const at = (f: string) => JSON.stringify(new URL(f, import.meta.url).href);
   const runner = join(d, "runner.ts");
   writeFileSync(runner, `import { RULES } from ${at("../packages/scanner/src/tester/act.ts")};
 import { writeSaved } from ${at("../packages/scanner/src/tester/cache.ts")};

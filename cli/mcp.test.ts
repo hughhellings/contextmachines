@@ -656,12 +656,15 @@ describe("mcp: over real stdio, against the local fixture site", () => {
       await s.ask(1, "initialize", { protocolVersion: "2025-11-25" });
       void s.ask(2, "tools/call", { name: "run_saved", arguments: { url: site.url } });
       // Wait until the run's process has started its browser (it and the browser's own processes under the server), then close.
+      // Whether a browser was seen is kept as found: asked again later, a quick run may have closed it already.
       let seen: number[] = [];
-      for (let k = 0; POSIX && k < 300 && !seen.some(isBrowser); k++) {
+      let browserSeen = false;
+      for (let k = 0; POSIX && k < 300 && !browserSeen; k++) {
         seen = [...new Set([...seen, ...descendants(s.child.pid!)])];
-        await new Promise((ok) => setTimeout(ok, 50));
+        browserSeen = seen.some(isBrowser);
+        if (!browserSeen) await new Promise((ok) => setTimeout(ok, 50));
       }
-      if (POSIX) assert.ok(seen.some(isBrowser), "the run's browser was found while it ran");
+      if (POSIX) assert.ok(browserSeen, "the run's browser was found while it ran");
       const begun = Date.now();
       s.child.stdin.end();
       assert.equal(await s.exited, 0);

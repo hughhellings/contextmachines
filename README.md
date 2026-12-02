@@ -20,7 +20,7 @@ npx contextmachines
 
 In a terminal, that is the first run. It asks for your site (a live one, staging or `localhost:3000`) and which AI to use, then **"What do you want to know or do on your site?"** Type a question or how to do something, or press Enter to take a suggestion under the box. You get the answer or the guide, with the report that proves it. In your app's folder it then offers to let your coding agent use it. [Your first 5 minutes →](docs/first-5-minutes.md)
 
-You need Node 22 or newer and an AI: a signed-in Claude Code or Codex (no key, it runs on your plan) or an API key ([Bring your own AI](docs/reference.md#bring-your-own-ai)). The browser downloads once, after asking.
+You need Node 22 or newer and an AI: a signed-in Claude Code or Codex (no key, it runs on your plan) or an API key ([Bring your own AI](docs/reference.md#bring-your-own-ai)). The browser downloads once, after asking; in CI, run `npx playwright@1.61.0 install chromium` first.
 
 ## Ask
 
