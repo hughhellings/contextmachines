@@ -127,6 +127,68 @@ const BOOK_OBJECT = String.raw`(?:a|an|the|this|that|these|those|my|your|our|the
 const BOOK_NOUN = new RegExp(String.raw`(?<![\p{L}\p{N}'’-])(${NOUN_DET}\s+(?:(?:\p{Lu}[\p{L}\p{N}'’-]*|\d+)\s+){0,3}|(?:open|brows|view|read|find|search|see|list|show|look\s+(?:at|for|through))(?:s|es|e|ed|ing)?\s+(?:for\s+)?)books?(?![\p{L}\p{N}'’-])(?!\s+${BOOK_OBJECT})`, "gu");
 export const withoutBookNoun = (words: string) => words.replace(BOOK_NOUN, "$1x");
 
+/** The words that ask to be handed one thing ("give me", "show me", "find me"). */
+export const ASKS_ITEM = /\b(?:give|show|find|get|fetch|bring)\s+me\b/i;
+/**
+ * Things a person reads, watches or looks up: what a find hands over ("the latest post", "a new release"), never
+ * what is made by asking for it (a booking, a quote: found.ts MADE).
+ */
+const READ_THING = String.raw`(?:posts?|articles?|videos?|pages?|items?|releases?|episodes?|prices?|stor(?:y|ies)|news|updates?|entr(?:y|ies)|blogs?|podcasts?|reviews?|reports?|issues?|comments?|change\s?logs?|notes?|versions?|songs?|tracks?|albums?|photos?|pictures?|images?|recipes?|events?|listings?|products?|results?|links?|documents?|docs|guides?|tutorials?|films?|movies?|talks?|announcements?)`;
+/** A word that describes the thing asked for ("latest", "new", "Node.js"): never a small word that starts a clause or a way ("and", "to", "how"). */
+const DESCRIBING = String.raw`(?!(?:and|then|to|how|where|what|which|when|why|who|whether|if|or|so|but)\b)[\p{L}\p{N}.'’-]+`;
+/** "give me the latest post", "find me the newest blog post": the asking words, a determiner and up to three describing words, then the thing (in one or more words). */
+const ASKED_ITEM = new RegExp(String.raw`(${ASKS_ITEM.source}\s+(?:(?:the|a|an|one|some|this|that|their|its|his|her|your|our|my)\s+)?(?:${DESCRIBING}\s+){0,3}?)${READ_THING}(?:\s+${READ_THING})*(?![\p{L}\p{N}'’-])`, "giu");
+/** Participles that say a thing is made ("published", "posted", "written"): with "by X" after them they only say whose. */
+const MADE_PARTICIPLE = "published|posted|filed|added|created|written|sent|made|submitted|uploaded|recorded|released";
+/**
+ * Words that only say which thing is asked for, or in what order, after it ("by Jane Example", "written by Jane
+ * Example", "about pricing", "on the blog", "sorted by date").
+ */
+const ITEM_DESCRIBER = new RegExp(String.raw`^(?:(?:${MADE_PARTICIPLE})\s+by|(?:sorted|ordered|listed|filtered|shown)(?:\s+(?:by|from|in|on))?|by|about|on|from|in|of|at|for|with)\s`, "i");
+/** Words right after the thing that ask for it to be made ("get me a post published", "a new post up"), never "written by X". */
+const ITEM_MADE = new RegExp(String.raw`^\s+(?:(?:${MADE_PARTICIPLE})\b(?!\s+by\b)|(?:up|out|done)\b)`, "i");
+/** A way the thing is sent after it ("by email", "to my inbox"): a subscribe, never a find. */
+const ITEM_SENT = /\b(?:by\s+(?:e-?mail|text|sms)|to\s+(?:my|our|your|their)\s+(?:inbox|e-?mail|phone))\b/i;
+/** What splits the words after the thing into clauses: a stop, a comma, "and", "then". */
+const CLAUSE_SPLIT = /[.,;:!?]+|\b(?:and\s+then|and|then)\b/i;
+/**
+ * Whether the words after an asked thing leave it a thing to read: its own clause ends at it or holds only words that
+ * say which one ("… by Jane Example", "… on the blog"), every later clause only looks ("then check its title":
+ * LOOK_CLAUSE), and nothing says how it is sent. "Get me a post published", "a new post up", "… and leave a
+ * comment", "get me updates by email" are doings. Pure.
+ */
+function endsAtItem(after: string): boolean {
+  if (ITEM_SENT.test(after)) return false;
+  const [own, ...more] = after.split(CLAUSE_SPLIT).map((c) => c.trim());
+  return (!own || ITEM_DESCRIBER.test(own)) && more.every((c) => !c || LOOK_CLAUSE.test(c));
+}
+/**
+ * Whether every thing the goal, as written, asks to be handed is only to be read (endsAtItem): "give me the latest
+ * post", "find me the newest review on the blog, then check its date". False for "get me a post published on the
+ * blog" or "show me the latest post and leave a comment". True for a goal that asks to be handed nothing. Pure.
+ */
+export function asksOnlyToRead(goal: string): boolean {
+  return [...goal.matchAll(ASKED_ITEM)].every((m) => endsAtItem(goal.slice(m.index + m[0].length)));
+}
+/**
+ * Whether the goal, as written, asks for a thing to be made or sent rather than handed over: a made participle or
+ * "up" right after it ("get me a post published on the blog", "get me a comment posted", "a new post up") or a way it
+ * is sent ("get me updates by email"). Such a goal saves something, however its other words read. Pure.
+ */
+export function asksItemMade(goal: string): boolean {
+  return [...goal.matchAll(ASKED_ITEM)].some((m) => {
+    const after = goal.slice(m.index + m[0].length);
+    return ITEM_MADE.test(after) || ITEM_SENT.test(after);
+  });
+}
+/**
+ * The thing a find asks to be handed read as a thing, never a doing: "give me the latest post" asks to read a post,
+ * not to post one. Each such thing is read as "x", only when the goal as `written` (the words themselves unless given:
+ * a caller that took a describing participle out passes the goal) only asks to read it (asksOnlyToRead); otherwise
+ * the words stay, so "get me a post published" or "… and comment on it" stays a change. Pure.
+ */
+export const withoutAskedItem = (words: string, written: string = words) => (asksOnlyToRead(written) ? words.replace(ASKED_ITEM, "$1x") : words);
+
 /** A button named Add pressed ("Click Add Element", "press the Add row button"): its name, up to two words after "Add". */
 const PRESS_ADD = /\b(?:click|press|tap|hit)(?:s|es|ed|ing)?\s+(?:on\s+)?(?:the\s+)?["'\u201c]?add\b(?:\s+(?!(?:and|then|to|a|an|the|it|them)\b)[\p{L}\p{N}]+){0,2}["'\u201d]?(?:\s+button)?/giu;
 /**
@@ -136,6 +198,8 @@ const PRESS_ADD = /\b(?:click|press|tap|hit)(?:s|es|ed|ing)?\s+(?:on\s+)?(?:the\
  * which of these words the planner picked.
  */
 export const CHECK_WORDS = String.raw`check|verify|confirm|make\s+sure|ensure|assert|expect`;
+/** A clause that only looks at what shows ("then check its date", "and tell me its title"): after a find, it keeps it a find. */
+const LOOK_CLAUSE = new RegExp(String.raw`^(?:${CHECK_WORDS}|see|look|read|open|tell\s+me|show\s+me)\b`, "i");
 /** The goal checks what the page shows. */
 const CHECKS_PAGE = new RegExp(String.raw`\b(?:${CHECK_WORDS})\b`, "i");
 /** Values given for a new entry, or a record that must last: what makes an "Add" a save. */
@@ -189,7 +253,9 @@ const SEES_RESULT = new RegExp(String.raw`\b(?:${CHECK_WORDS}|see)\b`, "i");
  * film marked as Best Picture") ask for nothing. "save a note saying it records changes" still saves. Pure.
  */
 export function goalAsks(goal: string): { saves: boolean; changes: boolean } {
-  const read = withoutSignIn(withoutBookNoun(ownDoingWords(goal)).replace(NOT_A_RECORD, " "));
+  // "Get me a post published", "get me updates by email": a thing asked to be made or sent is saved, whatever else is said.
+  if (asksItemMade(goal)) return { saves: true, changes: true };
+  const read = withoutSignIn(withoutAskedItem(withoutBookNoun(ownDoingWords(goal)), goal).replace(NOT_A_RECORD, " "));
   const g = withoutAddPress(read);
   const saves = GOAL_SAVES.test(g);
   // A pressed Add set aside is still a press that adds something to the page: a change, held to every change rule.

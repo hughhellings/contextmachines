@@ -12,6 +12,7 @@
  */
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { atHome, checkFrom, findSaved, folderFor, savedForHost, hasSaved, hostSlug, listSaved, readSaved, savedPathFor, slugOf, TEST_ID, varsUsed, withoutSecrets, writeSaved, type SavedStep, type SavedTest } from "../packages/scanner/src/tester/cache.ts";
@@ -20,22 +21,22 @@ import { LOOSENED_LABEL, WEAKER_WORD, type EditSource } from "../packages/scanne
 import { frictionCount } from "../packages/scanner/src/tester/friction.ts";
 import { a11yLine } from "../packages/scanner/src/tester/a11y.ts";
 import { expected } from "../packages/scanner/src/tester/check.ts";
-import { fillLine } from "../packages/scanner/src/tester/fill.ts";
 import { recallLine } from "../packages/scanner/src/tester/recall.ts";
-import { BLOCKED_BY_WALL, WALL_NOT_RUN } from "../packages/scanner/src/tester/botwall.ts";
+import { WALL_NOT_RUN } from "../packages/scanner/src/tester/botwall.ts";
 import { SHOWN_NAMES, takeGoalCredentials, takeWrongPassword } from "../packages/scanner/src/tester/testcreds.ts";
-import { clip, DEFAULTS, masker, newSignInGuard, planProblem, REPLANNING, replanOf, runTest, staleFix, staleWhy } from "../packages/scanner/src/tester/run.ts";
+import { clip, DEFAULTS, holdsStop, masker, newSignInGuard, planProblem, REPLANNING, replanOf, runTest, staleFix, staleWhy } from "../packages/scanner/src/tester/run.ts";
 import { guardBrain } from "../packages/scanner/src/tester/waitfor.ts";
 import { signedInLine } from "../packages/scanner/src/tester/signedin.ts";
 import { placeholderNames, usesPlaceholder, type Masker } from "../packages/scanner/src/tester/placeholders.ts";
 import { GOAL_JUDGE_SYSTEM, isMeasurableJudged, JUDGE_SCHEMA, JUDGE_SYSTEM, JUDGED_LABEL, judgeAnswerFrom, judgeQuestion, MEASURABLE_HINT } from "../packages/scanner/src/tester/judge.ts";
 import { withNotes } from "../packages/scanner/src/tester/notes.ts";
+import { ANSWER_SCHEMA, ANSWER_SYSTEM, answerQuestion, answerReplyFrom, QUESTION_PLAN_LINE, questionOf } from "../packages/scanner/src/tester/answer.ts";
 import { accountSecrets, contextPathFor, notesNudge, NOTES_NAME, notesPathForSite, notesProblem, type NotesSite, siteNotesFor } from "./knowledge.ts";
 import type { Place } from "../packages/scanner/src/tester/record.ts";
 import { projectFilesDir } from "../packages/scanner/src/tester/files.ts";
 import { viewportFromFlags, viewportOf, viewportWords, type ViewportName } from "../packages/scanner/src/tester/viewport.ts";
 import { labelFrom } from "../packages/scanner/src/tester/steplabel.ts";
-import { CouldNotRun, modifiersFrom, STEP_LABELS, type Action, type Modifier, type Check, type DecideInput, type JudgeInput, type PlannedStep, type StepResult, type SubAction, type TesterBrain, type TestEvent, type TestResult } from "../packages/scanner/src/tester/types.ts";
+import { CouldNotRun, modifiersFrom, STEP_LABELS, type Action, type AnswerInput, type Modifier, type Check, type DecideInput, type JudgeInput, type PlannedStep, type StepResult, type SubAction, type TesterBrain, type TestEvent, type TestResult } from "../packages/scanner/src/tester/types.ts";
 import { aiTotals, pickAi, timedAi, type Ai, type AskTiming } from "./ai.ts";
 import { guardSpend, readCap, unattended } from "./providers/spend.ts";
 import { accountHostsFor, accountProblem, codeNeedsPerson, cloudSynced, defaultStore, freshWords, isMine, loadAccounts, markSignInOk, ownedHosts, sessionPathFor, signInAllowed, signInOkWords, signInStepsPathFor, signInWords } from "./accounts.ts";
@@ -44,13 +45,16 @@ import { takeConfigAccount } from "./config-account.ts";
 import { accountFor, clerkKeepHostFor, ensureSession, signInByHand, signInStart, siteAccessFor, runSignedIn, signedInCheckFor, upgradeSignInSteps, type AccountUse, type SessionNeed, type SessionResult } from "./signin.ts";
 import { projectIdentity, readProjectConfig } from "./init.ts";
 import { exampleGoals, GOAL_CHECK_SCHEMA, GOAL_CHECK_SYSTEM, goalQuestion, testableFrom, vagueGoal } from "../packages/scanner/src/tester/goalcheck.ts";
-import { publicUrl, redact, startUrl } from "./report.ts";
+import { pageVersion, publicUrl, redact, startUrl } from "./report.ts";
 import { liveWanted } from "./run-screen.ts";
-import { ask, colors, colorWanted, columnsOf, cut, linksWanted, padTo, safe, seconds, tokenCount, visibleWidth, wrapTo, type Colors, type Links } from "./term.ts";
-import { defaultOut } from "./where.ts";
-import { asksForLink, endLinkLine, footerLine, howWords, linkLines, passLine, plainNote, quietLine, testLine, trailingNote, verdictBox, verdictMark } from "./result-view.ts";
+import { ask, colors, colorWanted, columnsOf, cut, linked, linksWanted, safe, seconds, tokenCount, wrapTo, type Colors, type Links } from "./term.ts";
+import { defaultOut, homeShort } from "./where.ts";
+import { answerLines, asksForLink, endLinkLine, footerLine, howWords, linkLines, passLine, quietLine, verdictBox, VERDICT_WORD } from "./result-view.ts";
+import { checksWords, eraseWritten, groupLine, headerLines, notCheckedParts, notPassedRows, pathLink, planLines, row, sectionLines, siteBadge, stepLine, stepsWords, stillNotChecked, tallyOf, testLines, testsWords, VALUE_COLUMN, type TreeEntry } from "./run-tree.ts";
 import { openerFor, openFile } from "./hand-off.ts";
 import { cardCacheFor, cardShown, goalCardFor, ignoreCardCache } from "./goal-card.ts";
+import { goalLineFor, ignoreLineCache, lineCacheFor, lineToShow, readAsJson, type GoalRead } from "./goal-line.ts";
+import { LINE_RULES_VERSION } from "../packages/scanner/src/tester/goalline.ts";
 import { CARD_RULES_VERSION, reusable } from "../packages/scanner/src/tester/goalspec.ts";
 import { frozenCheckLine, mayWriteDraft, type OnDisk } from "../packages/scanner/src/tester/draft.ts";
 import { junitXml, type SuiteEntry } from "./test-junit.ts";
@@ -67,6 +71,14 @@ import { checkWebhook, hookHost, sendNotify, shouldNotify, type NotifyTest, type
 const ACCOUNT_SIGN_IN = "\u0000account";
 
 /** --cases: how many cases run at once, by default and at most. */
+/**
+ * What the saved-session line says about who can read the file. On macOS and Linux it is written 600 in a
+ * 700 folder; Windows has no file modes, and the folder's inherited permissions (other local users may
+ * read a project outside the user's profile) decide, so it never claims more there.
+ */
+export const sessionKeptNote = (platform: NodeJS.Platform = process.platform) =>
+  platform === "win32" ? "git-ignored; on Windows, who can read it is set by the folder's own permissions" : "git-ignored, only you can read it";
+const SESSION_KEPT = sessionKeptNote();
 const CASES_DEFAULT = 3;
 const CASES_MAX = 8;
 
@@ -120,6 +132,8 @@ export const TEST_OPTIONS: [string, string][] = [
   ["--before \"<text>\"", "with a goal: a setup in words, done first as its own run (\"make a contact called 'CM test' if there isn't one\"); the test runs only if it passed, else BLOCKED TEST_SETUP_FAILED. Saved with the test, so a suite does it too"],
   ["--after \"<text>\"", "with a goal: a clean-up in words, done last once the setup passed, whatever the test's result (\"delete the contact 'CM test'\"); it may delete only what the setup named"],
   ["--retries <n>", "with no goal (saved tests): try a FAIL or NOT SURE that changed nothing on the site again, up to n times (default 1, 0 to turn off); a pass on a retry is FLAKY"],
+  ["--as-written", "with a goal: run it exactly as you typed it. A new goal in casual words is otherwise read once into a plain line first (\"I read this as: …\"), saved with the test"],
+  ["--question", "with a goal: it must read as a question (what…, how much…, how do I…); anything else stops with \"That isn't a question\" before the browser opens"],
   ["--file <test.json>", "with a goal: run that saved test with these words as its goal, kept as the same test (its id, file, steps and checks), only its goal read again; a reworded goal that checks less (a quote, a number or an outcome dropped) asks you to type \"weaker\", and is refused where no one can. A saved test is also found by its id: test <id>"],
   ["--view <file>", "with test edit: read the edited test, in plain words (Do / Passes when), from this file instead of opening $EDITOR; for a run with no one at a terminal"],
   ["--accept-weaker", "with test edit, or a run of a saved test whose Goal was reworded (--file, or in the file), when no one is at a terminal to type \"weaker\": keep a change that checks less, labelled \"check loosened by person\" in every report. test edit never takes it in CI"],
@@ -130,6 +144,7 @@ export const TEST_OPTIONS: [string, string][] = [
   ["--out <dir>", "where to write (default: ./contextmachines inside a project, else ~/.contextmachines)"],
   ["--json", "print the result as JSON on stdout (with --cases: the scorecard)"],
   ["--quiet", "one line per test: its verdict, why when it didn't pass, and its report (the JSON is the same)"],
+  ["--verbose", "also print what the tree leaves to the report: the test in plain words with each step ticked or crossed, the verdict box, the video's path, its time, steps and AI use, and where people got stuck; in a run of saved tests, each test's verdict box, video, time, steps and AI use"],
   ["--open", "open the run's report (it plays the video) in your browser when it ends; with several tests, the first that didn't pass. Only at a terminal, never in CI"],
   ["--cases <file.json>", "a benchmark: run every case in the file, each as test \"<goal>\" --url <url> would in its own browser, then a scorecard (right/total, wrong PASSes, wrong fails, not sure, blocked, couldn't run, site didn't answer, times; by set; the misses with their reports), written to scorecard.json and scorecard.html in --out. The file is a JSON array of {\"n\": 1, \"url\": \"https://…\", \"goal\": \"…\", \"expect\": \"PASS\" or \"FAIL\", \"set\": \"…\" (optional)}; cli/bench/public-sites/cases.json in the repository is one. Exit 0 when every case was right, 1 when any wasn't, 2 when any was a wrong PASS (a FAIL it passed: gate CI on it). Goes with --ai, --model, --minutes, --max-actions, --headed and the other run flags"],
   ["--parallel <n>", `with --cases: how many cases run at once, each in its own browser (default ${CASES_DEFAULT}, at most ${CASES_MAX}); two cases on one host never run at once unless --host-at-once says more`],
@@ -161,7 +176,7 @@ export const TEST_EXIT_MEANINGS: [number, string][] = [
 
 /** What `ui` is, and its options: test's, as the web view reads them. */
 export const UI_ABOUT =
-  "Opens the tester as a local web page: put in a website, tick the tasks it suggests (or type a goal), and watch each run side by side with the live browser; when it ends, its video with a Go to for every step, PASS or FAIL, screenshots and where people get stuck. Same engine, safety rules and files as npx contextmachines test.";
+  "Opens a local web page to test a site in: put in a website, tick the tasks it suggests (or type a goal), and watch each run side by side with the live browser; when it ends, its video with a Go to for every step, PASS or FAIL, screenshots and where people get stuck. Same engine, safety rules and files as npx contextmachines test.";
 export const UI_OPTIONS: [string, string][] = [
   ["--url <address>", "the site to put in the page's address box (default: the address init saved)"],
   ["--no-open", "print the page's address but don't open a browser"],
@@ -325,7 +340,7 @@ Write 1 to ${DEFAULTS.maxSteps} steps (usually 2 to 5), in order, that do exactl
   text_visible {text}: a few distinctive words that will be visible on the page (not a whole sentence);
   url_contains {text}: part of the address;
   element_visible {role, name, count}: an element by ARIA role and accessible name (the name is required); when the goal says how many there must be ("three Delete buttons"), count is that number and exactly that many with that whole name must show (counted by the browser), else 0. What a dropdown offers ("the Size select offers S, M and L") is read without opening it: a select's options count as shown while it is closed, so each option the goal names is element_visible {role: option, name: its label}, in look steps that press nothing, whose title says the dropdown offers it ("Check the Size dropdown offers M"); what a dropdown has chosen or is set to is never an option check (an option is listed whether or not it is chosen): use element_state {role: combobox, name: the value, text: selected} or field_value;
-  element_state {role, name, text, count}: a control's state, read from the page: text is checked, unchecked, selected, pressed, expanded, collapsed, disabled or enabled; name is its accessible name or the words written beside it ("Email me updates"), or empty for every one of that role on the page in that state ("all checkboxes ticked"), with count the number the goal gives ("both" = 2) or 0 for all. For a goal about something being ticked, checked, selected, toggled, switched on or off, pressed, expanded, collapsed, disabled (greyed out) or enabled, use this, not element_visible (which only shows it is there). For a dropdown's chosen value: element_state {role: combobox, name: the value, text: selected}. A step that saves is never checked by a state it sets itself (the box it ticks): check what shows once it is saved;
+  element_state {role, name, text, count}: a control's state, read from the page: text is checked, unchecked, selected, pressed, expanded, collapsed, disabled or enabled; name is its accessible name or the words written beside it ("Email me updates"), or empty for every one of that role on the page in that state ("all checkboxes ticked"), with count the number the goal gives ("both" = 2) or 0 for all. For a goal about something being ticked, checked, selected, toggled, switched on or off, pressed, expanded, collapsed, disabled (greyed out) or enabled, use this, not element_visible (which only shows it is there). For a dropdown's chosen value: element_state {role: combobox, name: the value, text: selected}. Which option of a switch, tab list or segmented control is chosen ("Yearly" in a Monthly/Yearly billing switch): text selected and name the option's own words; the role is your best guess (tab, button, radio), since the check holds on whichever of those controls shows it chosen by its own state (selected, pressed or ticked), never on one only styled as chosen. A step that saves is never checked by a state it sets itself (the box it ticks): check what shows once it is saved;
   field_value {role, name, text}: what a field holds now, read from the field itself: role textbox, combobox, spinbutton or searchbox, name its label, text the value ("03/15/2025"). Use field_value for what a field holds (a date picked, a value filled in by a widget): page text never shows a field's value. A value chosen in a dropdown the goal names ("choose Large in the Size dropdown"): field_value with role combobox, name the dropdown's own name ("Size") and text the value, never element_state or element_visible named by the value, which another dropdown showing it would pass. Never for words the step types into that field itself;
   title_contains {text}: part of the page title;
   video_playing: the page's main video is playing (the browser watches its time move on); for a step that plays a video;
@@ -411,6 +426,23 @@ Rules:
 - Some pages save as you type, with no Save button: when, after your typing, the page shows it saved by itself ("Saved", "All changes saved") and offers no Save button, say done; don't hunt for a button that isn't there. The browser opens the page again to check it was kept.
 - Do only this step; say done as soon as it's achieved. Never navigate to an address just to make the step's check hold: do the step on the page, or say stuck.
 Answer only with the JSON asked for.`;
+
+/** The planner's rule a guide's run adds: a link the page shows before a search, so the guide it writes takes the same route each time. */
+const GUIDE_PLAN_LINE = "- When the start page shows a link or menu entry that names what the goal needs, plan to use it; plan a search only when no link you can see names it, or the goal says to search. A search step's intent says to type the words in the search box and press Enter, never which button sends it, unless the goal names one. Plan the same goal on the same page the same way each time.";
+/** Where GUIDE_PLAN_LINE goes in the planner's rules. */
+const PLAN_CUT_LINE = "\n- The page snapshot may be cut:";
+/** The actor's search rule, which a guide's run replaces with GUIDE_ACT_LINES. */
+const ACT_SEARCH_LINE = "- In a search box or combobox, after typing you may press Enter, or ArrowDown then Enter, to choose the first result.";
+/** The actor's rules a guide's run takes instead: a typed search sent one way (Enter), and a link before a search. */
+const GUIDE_ACT_LINES = `- In a search box or combobox, after typing you may press Enter, or ArrowDown then Enter, to choose the first result; a suggestion shown with a number is clicked by its number. Send a typed search the same way every time: press Enter, not its search button, unless the step names that button or Enter changed nothing.
+- When more than one control does what the step says (two links to the same page, a menu entry and a search), use the one whose own words are closest to the step's and the goal's; when they are equal, the one in the page's main navigation. Never search for what a link you can see names, unless the step says to search.`;
+
+/**
+ * A guide's run only (aiBrain guide): the planner's and actor's instructions with the rules that make the route
+ * the same each time. A test's run never has them: a test of a search button must press that button.
+ */
+export const guidePlanSystem = (system: string) => system.replace(PLAN_CUT_LINE, `\n${GUIDE_PLAN_LINE}${PLAN_CUT_LINE}`);
+export const GUIDE_ACT_SYSTEM = ACT_SYSTEM.replace(ACT_SEARCH_LINE, GUIDE_ACT_LINES);
 
 function parseJson(text: string): unknown {
   return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
@@ -627,24 +659,28 @@ export function reloadCheckOff(flag: unknown, dir: string = process.cwd()): bool
 
 /**
  * The person's AI as the tester's planner and actor. `signIn`: the plan is a sign-in (test --setup),
- * ending with `signedIn` (the account's signed-in check) when there is one.
+ * ending with `signedIn` (the account's signed-in check) when there is one. `guide`: a guide's run, planned
+ * and acted with the guide's own route rules (GUIDE_ACT_SYSTEM, guidePlanSystem).
  */
-export function aiBrain(ai: Ai, vars: string[], o: { signIn?: boolean; visitor?: boolean; signedIn?: Check; measuredOnly?: boolean } = {}): TesterBrain {
+export function aiBrain(ai: Ai, vars: string[], o: { signIn?: boolean; visitor?: boolean; signedIn?: Check; measuredOnly?: boolean; guide?: boolean } = {}): TesterBrain {
   const actor = ai.light ?? ai;
   // A sign-in is never judged: its check is measured, and its plan has no judged step (its schema
   // has none). --measured-only also leaves the judged line out of the planner's instructions.
   const judging = !o.signIn && !o.measuredOnly;
+  const planSystem = o.guide ? guidePlanSystem(o.measuredOnly ? PLAN_SYSTEM_MEASURED : PLAN_SYSTEM) : o.measuredOnly ? PLAN_SYSTEM_MEASURED : PLAN_SYSTEM;
   // The actor's ask, batched; a picture goes with it only when the AI takes one (vision.ts).
   const decideMany = async (input: DecideInput): Promise<Action[]> => {
     const question = o.visitor ? `${VISITOR_LINE}\n\n${actQuestion(input)}` : actQuestion(input);
     // The person's notes about the site go after the actor's rules, fenced (notes.ts): they change none of them.
-    return actionsFrom(parseJson((await actor.ask(withNotes(ACT_SYSTEM, input.notes, "act"), question, ACTION_SCHEMA, ...(input.image && ai.sees ? [{ images: [input.image] }] : []))).text));
+    return actionsFrom(parseJson((await actor.ask(withNotes(o.guide ? GUIDE_ACT_SYSTEM : ACT_SYSTEM, input.notes, "act"), question, ACTION_SCHEMA, ...(input.image && ai.sees ? [{ images: [input.image] }] : []))).text));
   };
   // 3 tries in a row that didn't work tell the actor to change approach; 5 end the step (waitfor.ts).
   // guardBrain guards decideMany too, so a batched ask never skips the count.
   return guardBrain({
     ...(ai.sees ? { sees: true } : {}),
     async plan(goal, url, given, start, sentBack, instructions) {
+      // A question is planned to reach the page that answers it, never to guess the answer (answer.ts).
+      const asks = questionOf(goal);
       const ask = async (problem?: string) => {
         const question = [
           ...(o.visitor ? [`${VISITOR_LINE} Any cookie or consent wall has already been answered: plan no step for it.`] : []),
@@ -654,11 +690,12 @@ export function aiBrain(ai: Ai, vars: string[], o: { signIn?: boolean; visitor?:
           ...(start?.addresses?.length ? [`<page_links untrusted="true">\nWhere the page's own links go (the start of each address, most common first): ${start.addresses.join(" ").replace(/<\/?page_links/gi, "")}\n</page_links>`] : []),
           ...(start?.signedInAs ? [signedInLine(start.signedInAs)] : []),
           ...(instructions ? [instructions] : []),
+          ...(asks ? [QUESTION_PLAN_LINE(asks.member ? "member" : asks.kind)] : []),
           varsLine(vars),
           ...(given?.length ? [`The person gave these steps. Keep them exactly, one step each, in this order (title from each, intent may add detail), and add a check to each:\n${given.map((g, i) => `${i + 1}. ${g}`).join("\n")}`] : []),
           ...(problem ? [`Your last plan couldn't be used: ${problem}. Fix it.`] : []),
         ].join("\n\n");
-        return stepsFrom(parseJson((await ai.ask(o.measuredOnly ? PLAN_SYSTEM_MEASURED : PLAN_SYSTEM, question, judging ? PLAN_SCHEMA : PLAN_SCHEMA_MEASURED)).text));
+        return stepsFrom(parseJson((await ai.ask(planSystem, question, judging ? PLAN_SCHEMA : PLAN_SCHEMA_MEASURED)).text));
       };
       // A plan sent back by the browser (a check already held on the start page) is asked again with why.
       // A sign-in's plan is made one measured step first, so its in-between steps need no checks of their own.
@@ -672,6 +709,14 @@ export function aiBrain(ai: Ai, vars: string[], o: { signIn?: boolean; visitor?:
       return (await decideMany(input))[0]!;
     },
     decideMany,
+    // A question's answer: one ask of the main model (getting the fact out right matters), never the actor's, with no
+    // picture. It only points at numbered pieces of the view: code reads and proves each value on the page and writes the
+    // answer itself (answer.ts verifyPicked).
+    async answer(input: AnswerInput) {
+      const reply = answerReplyFrom(parseJson((await ai.ask(withNotes(ANSWER_SYSTEM, input.notes, "judge"), answerQuestion(input), ANSWER_SCHEMA)).text));
+      if (!reply) throw new Error("the AI's answer wasn't one");
+      return reply;
+    },
     // The judge: a separate ask of the main model, never the actor's, that sees only the final screen.
     ...(judging
       ? {
@@ -689,14 +734,11 @@ export function aiBrain(ai: Ai, vars: string[], o: { signIn?: boolean; visitor?:
 }
 
 // ---------------------------------------------------------------------------------------------
-// The checklist in the terminal.
-
-const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+// The live area in the terminal.
 
 interface Row {
   title: string;
   state: "pending" | "running" | StepResult["verdict"];
-  begun?: number;
   subs: string[];
 }
 
@@ -732,123 +774,40 @@ export function phaseWords(words: string, debug = Boolean(process.env.CONTEXTMAC
   return words;
 }
 
-/** One step's line, when it has ended: "✓ 1  Open the docs   3.1s". */
-export function stepLine(step: Pick<StepResult, "n" | "title" | "verdict" | "ms" | "judged">, c: Colors, width: number): string {
-  // A pass an AI judged is never shown as a measured one: it says so beside its title.
-  const judged = step.verdict === "passed" && step.judged;
-  const mark = verdictMark(step.verdict, c);
-  const time = step.verdict === "skipped" ? c.dim("not run") : c.dim(seconds(step.ms));
-  const label = judged ? ` ${JUDGED_LABEL}` : "";
-  const room = Math.max(10, width - 16 - label.length);
-  const title = padTo(cut(safe(step.title), room), room);
-  return `  ${mark} ${c.dim(String(step.n).padEnd(2))} ${step.verdict === "skipped" ? c.dim(title) : title}${judged ? c.dim(label) : ""} ${time}`;
-}
-
 /**
- * What the checklist says under a step's line as it ends: only what the verdict box at the end won't
- * (why an AI judged a pass, a heal). Why a step didn't pass is said once, in the box; a check that
- * proves little only when the run ends NOT SURE (both stay in the report and the JSON).
- */
-export function stepBrief(step: StepResult, c: Colors): string[] {
-  const out: string[] = [];
-  if (step.judged && step.verdict === "passed") {
-    out.push(c.dim(`${JUDGED_LABEL}, not measured${step.judged.by === "second opinion" ? " (a second opinion)" : ""}: ${safe(plainNote(step.judged.reason), 400)}`));
-    if (step.judged.overruled) out.push(c.dim(safe(step.judged.overruled, 400)));
-  }
-  if (step.healed?.finished) out.push(c.dim(`finished by the AI: the saved actions stopped short (${step.healed.from.map((f) => safe(f)).join(", ")}) → ${step.healed.to.map((t) => safe(t)).join(", ")}`));
-  else if (step.healed) out.push(c.dim(`healed: ${step.healed.from.map((f) => safe(f)).join(", ")} → ${step.healed.to.map((t) => safe(t)).join(", ") || "nothing more was needed"}`));
-  return out;
-}
-
-/** Lines indented under a step's line, wrapped at spaces to the width (never cut mid-word). */
-export function underStep(lines: readonly string[], width: number, indent = 7): string[] {
-  return lines.flatMap((l) => wrapTo(l, Math.max(20, width - indent), { whole: true }).map((w) => `${" ".repeat(indent)}${w}`));
-}
-
-/** What a step that didn't pass says under its line. */
-export function stepNotes(step: StepResult, c: Colors): string[] {
-  const out: string[] = [];
-  if (step.weak) out.push(c.yellow(`note: ${safe(step.weak)}`));
-  // What it filled at the save (fill.ts): "filled 9 of 9 fields shown", or the labels left empty.
-  if (step.fill && step.verdict !== "skipped") out.push(c.dim(safe(fillLine(step.fill), 300)));
-  if (step.judged && step.verdict === "passed") {
-    out.push(c.yellow(`${JUDGED_LABEL}, not measured${step.judged.by === "second opinion" ? " (a second opinion)" : ""}: ${safe(step.judged.reason, 400)}`));
-    if (step.judged.overruled) out.push(c.dim(safe(step.judged.overruled, 400)));
-  }
-  if (step.needs?.length && step.verdict !== "passed") out.push(c.yellow(`needs: ${step.needs.map((n) => `--var ${safe(n)}=…`).join(" ")} (values it won't make up)`));
-  if (step.healed?.finished) out.push(c.yellow(`finished by the AI: the saved actions stopped short (${step.healed.from.map((f) => safe(f)).join(", ")}) → ${step.healed.to.map((t) => safe(t)).join(", ")}`));
-  else if (step.healed) out.push(c.yellow(`healed: ${step.healed.from.map((f) => safe(f)).join(", ")} → ${step.healed.to.map((t) => safe(t)).join(", ") || "nothing more was needed"}`));
-  if (step.evidence) out.push(c.red(`expected ${safe(step.evidence.expected, 1000)}`), c.dim(`found ${safe(step.evidence.found, 1000)}`));
-  if (step.reason && step.verdict !== "passed" && step.verdict !== "skipped" && !step.evidence) out.push((step.verdict === "failed" ? c.red : c.yellow)(safe(plainNote(step.reason), 1000)));
-  else if (step.evidence && step.reason) {
-    const note = trailingNote(step.reason);
-    // A FAIL with what was expected and found: the AI's note is what it saw, not a breakdown.
-    if (note) out.push(c.dim(safe(plainNote(step.verdict === "failed" ? note.replace(/^\(the AI was stuck: /, "(what the tester saw: ") : note), 1000)));
-  }
-  return out.map((l) => `       ${l}`);
-}
-
-export { plainNote, trailingNote };
-
-const VERDICT_WORDS: Record<StepResult["verdict"], string> = { passed: "PASS", failed: "FAIL", blocked: "BLOCKED", not_sure: "NOT SURE", skipped: "not run" };
-
-/**
- * The steps already printed as ended. The run may send a step's end again once its own checks are done
- * (a new verdict or reason for the same step): that is said as one short line of what changed, never as the step again.
- */
-export class StepEnds {
-  private ended = new Map<number, { verdict: string; notes: string[] }>();
-
-  /** The step starts (again): its next end is printed whole. */
-  began(n: number): void {
-    this.ended.delete(n);
-  }
-
-  /** Undefined when this is the step's first end (print it whole); else the lines to print instead, none when nothing changed. */
-  again(step: StepResult, c: Colors): string[] | undefined {
-    // Only the brief lines a step's row has: the reason and evidence of a relabel are said once, in the box.
-    const notes = stepBrief(step, c);
-    const verdict = step.verdict === "passed" && step.judged ? `${VERDICT_WORDS.passed} (${JUDGED_LABEL})` : VERDICT_WORDS[step.verdict];
-    const before = this.ended.get(step.n);
-    this.ended.set(step.n, { verdict, notes });
-    if (!before) return undefined;
-    const fresh = notes.filter((l) => !before.notes.includes(l));
-    if (before.verdict === verdict && !fresh.length) return [];
-    const head = before.verdict === verdict ? `↳ step ${step.n} has a new note` : `↳ step ${step.n} changed to ${verdict}`;
-    return [`       ${c.dim(head)}`, ...fresh];
-  }
-}
-
-/**
- * The run as it happens. On a terminal: one line, redrawn in place, with the step that is running and
- * what it is doing in plain words; when the step ends it is replaced by "✓ 1  <title>   3.5s". In a pipe,
- * CI or with NO_COLOR: no spinner and no cursor moves, each step's line as it ends (what it did under it).
- * `quiet`: no step lines at all (--quiet, or a run of several tests: each says one line at its end).
+ * The run as it happens. On a terminal, a small area redrawn in place under everything else: the site, the
+ * test running now with its clock, the step it's on and what it's doing, then a few rows pinned at the bottom
+ * (the time so far, or a run's counts). It is erased at the end, when the tree prints once. In a pipe, CI or
+ * with NO_COLOR, nothing is drawn and no cursor moves: the tree prints when the test ends. `progress`: one
+ * line per step as it ends there (in a log, so a long run shows it is going; with --json, on stderr, where
+ * an agent reads it), and nothing else.
  */
 export class Checklist {
   private rows: Row[] = [];
   private status = "Planning the steps";
   private timer: NodeJS.Timeout | undefined;
   private height = 0;
-  private frame = 0;
-  private current = -1;
-  /** The last status said in a pipe: each is said once. */
-  private said = "";
-  private readonly ends = new StepEnds();
+  private begun = Date.now();
 
   private readonly out: NodeJS.WriteStream;
   private readonly c: Colors;
   readonly live: boolean;
-  private readonly quiet: boolean;
-  /** Words before the live line (a test's name, in a run of several). */
-  private readonly prefix: string;
+  private readonly progress: boolean;
+  /** The test's name, on its line in the area. */
+  private readonly name: string;
+  /** The lines above the test's: the site's line (and in a run of several, the tests already done there). */
+  private readonly above: () => string[];
+  /** The rows pinned at the bottom of the area. */
+  private readonly pinned: () => string[];
 
-  constructor(out: NodeJS.WriteStream, c: Colors, live: boolean, o: { quiet?: boolean; prefix?: string } = {}) {
+  constructor(out: NodeJS.WriteStream, c: Colors, live: boolean, o: { progress?: boolean; name?: string; host?: string; above?: () => string[]; pinned?: () => string[] } = {}) {
     this.out = out;
     this.c = c;
     this.live = live;
-    this.quiet = o.quiet === true;
-    this.prefix = o.prefix ?? "";
+    this.progress = o.progress === true;
+    this.name = o.name ?? "";
+    this.above = o.above ?? (() => (o.host ? [` ${c.bold(c.yellow("❯"))} ${siteBadge(o.host, c)}`] : []));
+    this.pinned = o.pinned ?? (() => row("Duration", seconds(Date.now() - this.begun), c, this.width));
   }
 
   private get width() {
@@ -857,18 +816,15 @@ export class Checklist {
 
   start(status: string): void {
     this.status = status;
-    this.said = status;
-    if (!this.live) {
-      if (!this.quiet) this.out.write(`  ${this.c.dim(`${status}…`)}\n`);
-      return;
-    }
+    this.begun = Date.now();
+    if (!this.live) return;
     this.out.write("\x1b[?25l");
     this.timer = setInterval(() => this.draw(), 100);
     this.timer.unref();
     this.draw();
   }
 
-  /** A line that stays: above the live line. */
+  /** A line that stays: above the area. */
   log(line = ""): void {
     if (!this.live || !this.timer) {
       this.out.write(`${line}\n`);
@@ -881,20 +837,13 @@ export class Checklist {
   }
 
   event(e: TestEvent): void {
-    const c = this.c;
-    if (e.type === "phase") {
-      const words = phaseWords(e.words);
-      this.status = words;
-      if (!this.live && !this.quiet && words !== this.said) this.out.write(`  ${c.dim(`${words}…`)}\n`);
-      this.said = words;
-    } else if (e.type === "planned") {
+    if (e.type === "phase") this.status = phaseWords(e.words);
+    else if (e.type === "planned") {
       this.rows = e.steps.map((s) => ({ title: s.title, state: "pending", subs: [] }));
       this.status = "";
     } else if (e.type === "step") {
-      this.current = e.n - 1;
-      this.ends.began(e.n);
-      const row = this.rows[this.current];
-      if (row) Object.assign(row, { state: "running", begun: Date.now() });
+      const row = this.rows[e.n - 1];
+      if (row) row.state = "running";
     } else if (e.type === "action") {
       this.rows[e.n - 1]?.subs.push(subWords(e.action));
     } else if (e.type === "healing") {
@@ -903,16 +852,7 @@ export class Checklist {
     } else if (e.type === "stepEnd") {
       const row = this.rows[e.step.n - 1];
       if (row) row.state = e.step.verdict;
-      const again = this.ends.again(e.step, c);
-      if (this.quiet) {
-        // nothing: the run's one line says it
-      } else if (again) for (const line of again) this.live ? this.log(cut(line, this.width)) : this.out.write(`${line}\n`);
-      else if (this.live) for (const line of [stepLine(e.step, c, this.width), ...underStep(stepBrief(e.step, c), this.width)]) this.log(line);
-      else {
-        // In a pipe or CI: one line per step as it ends, what it did under it, said whole.
-        const subs = (row?.subs ?? []).map((sub) => c.dim(safe(sub)));
-        for (const line of [stepLine(e.step, c, this.width), ...underStep([...subs, ...stepBrief(e.step, c)], this.width)]) this.out.write(`${line}\n`);
-      }
+      if (this.progress && !this.live) this.out.write(`${stepLine(e.step, this.c, LOG_WIDTH)}\n`);
     }
     if (this.live) this.draw();
   }
@@ -925,7 +865,7 @@ export class Checklist {
     this.height = 0;
   }
 
-  /** The live line is stopped while a person is asked something (the Keep/Edit moment), and the cursor shown. */
+  /** The area is stopped while a person is asked something (the Keep/Edit moment), and the cursor shown. */
   private paused = false;
   pause(): void {
     if (!this.timer) return;
@@ -933,7 +873,7 @@ export class Checklist {
     this.paused = true;
   }
 
-  /** The live line again, after pause(). */
+  /** The area again, after pause(). */
   resume(): void {
     if (!this.paused || !this.live) return;
     this.paused = false;
@@ -947,30 +887,30 @@ export class Checklist {
     return this.height ? `\x1b[${this.height}F\x1b[0J` : "\r\x1b[0J";
   }
 
-  /** The one live line: the running step and what it is doing ("⠋ 2  Add a todo · Typing 'milk'   1.2s"), or the phase. */
+  /**
+   * The area's lines now: the lines above, "   └── <name> 4.0s", "       ↳ do <step>" (or the phase), "         · <what
+   * it's doing>", a blank, then the pinned rows. No taller than the terminal: the pinned rows go first.
+   */
+  frame(): string[] {
+    const c = this.c;
+    const running = this.rows.find((r) => r.state === "running");
+    const doing = running?.subs.at(-1);
+    const test = [`   ${c.bold(c.yellow("└──"))} ${safe(this.name, 400)} ${c.bold(c.yellow(seconds(Date.now() - this.begun)))}`];
+    if (running) test.push(`       ${c.dim(`↳ do ${safe(running.title, 400)}`)}`);
+    else test.push(`       ${c.dim(`↳ ${this.status || "Working"}…`)}`);
+    if (doing) test.push(`         ${c.cyan("·")} ${safe(doing, 400)}`);
+    const lines = [...this.above(), ...test];
+    const pinned = this.pinned();
+    const most = (this.out.rows ?? 0) > 0 ? this.out.rows! - 1 : Infinity;
+    return lines.length + 1 + pinned.length <= most ? [...lines, "", ...pinned] : lines.slice(-Math.max(1, most));
+  }
+
+  /** The area drawn again: each line cut to the width, so none wraps. */
   private draw(sync = true): void {
     if (!this.timer) return;
-    const c = this.c;
-    const spin = c.dim(SPINNER[this.frame++ % SPINNER.length]!);
-    const lead = this.prefix ? `${c.bold(this.prefix)} ${c.dim("·")} ` : "";
-    const i = this.rows.findIndex((r) => r.state === "running");
-    const row = this.rows[i];
-    let line: string;
-    if (row) {
-      const ms = Date.now() - (row.begun ?? Date.now());
-      const doing = row.subs.at(-1);
-      const time = seconds(ms);
-      const room = Math.max(10, this.width - 8 - visibleWidth(lead) - time.length);
-      const words = `${safe(row.title)}${doing ? ` · ${safe(doing)}` : ""}`;
-      const fitted = cut(words, room);
-      // What it is doing is detail: dim, after the step's own title.
-      const at = doing ? fitted.indexOf(" · ", Math.min(fitted.length, safe(row.title).length) - 1) : -1;
-      const painted = at >= 0 ? `${fitted.slice(0, at)} ${c.dim(fitted.slice(at + 1))}` : fitted;
-      line = `  ${spin} ${lead}${c.dim(String(i + 1).padEnd(2))} ${padTo(painted, room)} ${c.dim(time)}`;
-    } else line = `  ${spin} ${lead}${this.status || "Working"}…`;
-    const drawn = `${cut(line, this.width)}\n`;
-    this.out.write(`${sync ? "\x1b[?2026h" : ""}${this.erase()}${drawn}${sync ? "\x1b[?2026l" : ""}`);
-    this.height = 1;
+    const lines = this.frame().map((line) => cut(line, this.width));
+    this.out.write(`${sync ? "\x1b[?2026h" : ""}${this.erase()}${lines.join("\n")}\n${sync ? "\x1b[?2026l" : ""}`);
+    this.height = lines.length;
   }
 }
 
@@ -984,7 +924,63 @@ export interface TestCommandHooks {
   help(): string;
   /** Inside a goal run with --before/--after: this run is that setup (saved beside the test, in setup/) or the test itself. */
   setupRun?: { role: "before" | "after"; mayRemove?: string[] } | { role: "test"; notes?: string; before?: string; after?: string };
+  /** This run writes a guide (guide-command.ts): quiet, its own live line, and `done` says the end instead of the tree. */
+  guide?: GuideRun;
+  /**
+   * This run answers a question for ask (ask-command.ts): its "I read this as: …" line is shown above its working
+   * line, and it is told what the run gave in place of the tree and --json; what it gives back is the exit code.
+   */
+  asked?(run: { result: TestResult; files: Record<string, string>; exit: number }): number;
 }
+
+/** A guide's run, as the test command does it for guide-command.ts. */
+export interface GuideRun {
+  /** The live line while it runs: "Finding the route…". */
+  working: string;
+  /**
+   * The words its run folder (runs/<slug>/) and saved test (tests/<host>/<slug>.json) are named from, for its
+   * goal: a guide's goal with personal data masked and a hash of the goal (guide-command.ts guideName), so no
+   * email is in a file name and two goals never share one. The plan is still made from the goal itself.
+   */
+  named?(goal: string): string;
+  /**
+   * The guide's own saved test (guide-command.ts: <guide>/test.json), replayed and saved there in place of
+   * tests/<host>/<slug>.json: a guide's test never takes the place of a person's own test of the same goal, and a
+   * suite run never picks it up.
+   */
+  testAt?: string;
+  /**
+   * Where a pass that changed the test (a heal) saves it, in place of over the saved test, and no draft is
+   * written: a guide's check (guide-check.ts) keeps it beside the guide's redraft until a person accepts it.
+   */
+  saveTo?: string;
+  /** A brain of its own in place of the AI's (the guide check's tests: a heal with no AI asked). */
+  brain?: TesterBrain;
+  /** The route of this project's proven guide of the same goal, fenced (knownroute.ts): to the planner only (RunOptions.knownRoute). */
+  route?: string;
+  /**
+   * The run stopped before this press, and it is the guide's last (guide-writer.ts finalStop): its steps up to the
+   * press are saved as its test (RunOutcome upToStop), the press kept as a stop a replay never makes.
+   */
+  keepsStop?(result: TestResult): boolean;
+  /**
+   * The run walked every step and only its end is unconfirmed (guide-writer.ts walkedOf): every step is saved as its
+   * test (RunOutcome walk), in place of a draft, so guide check replays it whole with no AI.
+   */
+  keepsWalk?(result: TestResult): boolean;
+  /** Told why the run couldn't start or finish (a word typed wrong, no browser, a sign-in that didn't happen), masked. */
+  couldNot?(why: string): void;
+  /** Its "I read this as: …" line is shown above its working line (guide-command.ts: unless silent). */
+  showsRead?: boolean;
+  /** Called once the run is written and saved, with what it wrote; its exit code is the command's. */
+  done(run: { result: TestResult; runDir: string; savedPath: string; files: Record<string, string> }): Promise<number>;
+}
+
+/**
+ * Whether a saved test is planned again in this run, as runTest decides it (run.ts): with an AI, and never one
+ * that holds a guide's stop (holdsStop), so a stop test never says "planned again" nor reads its goal again by AI.
+ */
+export const replanHere = (saved: SavedTest, ai: boolean) => replanOf(saved, { ai: ai && !holdsStop(saved) });
 
 export const VERDICT_EXIT: Record<TestResult["verdict"], number> = { pass: TEST_EXIT.pass, fail: TEST_EXIT.fail, blocked: TEST_EXIT.unsure, not_sure: TEST_EXIT.unsure };
 
@@ -1119,6 +1115,18 @@ export const shown = (p: string) => {
   return near && !near.startsWith("..") ? near : p;
 };
 
+/**
+ * The AI row's words: "on your Claude Code plan · 2 asks", "35.3k tokens · $0.0400", "replayed, no AI" or
+ * "no AI" (howWords, with the asks counted when the plan pays).
+ */
+export function aiRowWords(totals: ReturnType<typeof aiTotals>, ai: Pick<Ai, "plan" | "agent"> | undefined, replayed: boolean): string {
+  const asks = totals?.asks ?? 0;
+  const tokens = totals?.tokens ? `${tokenCount(totals.tokens)} tokens` : asks ? `${asks} AI asks` : "";
+  const cost = !asks ? "" : ai?.plan ? `on your ${ai.agent === "codex" ? "Codex" : "Claude Code"} plan` : totals?.costUsd !== undefined ? `$${totals.costUsd.toFixed(4)}` : "";
+  const how = howWords({ replayed, asks, tokens, cost });
+  return asks && /^on your /.test(how) ? `${how} · ${asks} ask${asks === 1 ? "" : "s"}` : how;
+}
+
 /** Why a turned-off saved test wasn't run (disabled: true in its file). */
 export const TURNED_OFF = "turned off";
 /** "1 test" / "3 tests". */
@@ -1161,9 +1169,11 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   const usage = (said: string, fix?: string): number => {
     process.stderr.write(`${ec.red("×")} ${safe(said, 2000)} ${ec.dim("(add --help for usage)")}\n${fix ? `  ${ec.dim("Try:")} ${ec.cyan(fix)}\n` : ""}`);
     if (json) process.stdout.write(`${JSON.stringify({ ok: false, exit: TEST_EXIT.usage, error: said })}\n`);
+    hooks.guide?.couldNot?.(said);
     return TEST_EXIT.usage;
   };
   const couldNot = (said: string, hint?: string): number => {
+    hooks.guide?.couldNot?.(redact(said));
     process.stderr.write(`${ec.red("×")} ${safe(redact(said), 2000)}\n${hint ? `  ${ec.dim(safe(redact(hint), 400))}\n\n` : ""}`);
     if (json) process.stdout.write(`${JSON.stringify({ ok: false, exit: TEST_EXIT.couldNot, error: redact(said) })}\n`);
     return TEST_EXIT.couldNot;
@@ -1188,7 +1198,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
         yes: { type: "boolean" }, context: { type: "string" }, before: { type: "string" }, after: { type: "string" }, retries: { type: "string" },
         "last-failed": { type: "boolean" }, notify: { type: "string" }, "notify-all": { type: "boolean" },
         cases: { type: "string" }, parallel: { type: "string" }, "host-at-once": { type: "string" }, set: { type: "string" }, only: { type: "string" }, save: { type: "boolean" },
-        open: { type: "boolean" }, quiet: { type: "boolean" }, "accept-weaker": { type: "boolean" }, view: { type: "string" }, file: { type: "string" },
+        open: { type: "boolean" }, quiet: { type: "boolean" }, verbose: { type: "boolean" }, "accept-weaker": { type: "boolean" }, "as-written": { type: "boolean" }, question: { type: "boolean" }, view: { type: "string" }, file: { type: "string" },
       },
     }));
   } catch (error) {
@@ -1476,7 +1486,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
       if ("error" in checked) return usage(`${str("notify") !== undefined ? "--notify" : "CM_NOTIFY_WEBHOOK"}: ${checked.error}`);
       notify = { url: checked.url, when: values["notify-all"] ? "every" : "failures" };
     } else if (values["notify-all"]) return usage("--notify-all goes with --notify <webhook> (or CM_NOTIFY_WEBHOOK).");
-    return runSuite({ retries, ...(notify ? { notify } : {}), ...(size.name ? { viewport: size.name } : {}), ...(lastFailed ? { lastFailed: true } : {}), ...(host ? { host } : {}), notesFor: notesAt, ...(values.quiet ? { quiet: true } : {}), ...(values.open ? { open: true } : {}), ...(identity ? { identity } : {}), outDir, testsDir, vars, mask, ai, out, c, json, ...(junit ? { junit } : {}), ...(str("grep") ? { grep: str("grep")! } : {}), ...(origin ? { origin } : {}), signedOut, minutes, maxActions, allowHosts: list("allow-host"), headed: values.headed === true, ...(asLabel ? { as: asLabel } : {}), relogin: relogin as "auto" | "never", ...(str("owner-host") ? { ownerHost: str("owner-host")! } : {}), ...(values["sign-up"] ? { signUp: true } : {}), ...(values.yes ? { yes: true } : {}), ...(values["measured-only"] ? { measuredOnly: true } : {}), ...(reloadCheckOff(values["no-reload-check"]) ? { noReloadCheck: true } : {}), usage, couldNot });
+    return runSuite({ retries, ...(notify ? { notify } : {}), ...(size.name ? { viewport: size.name } : {}), ...(lastFailed ? { lastFailed: true } : {}), ...(host ? { host } : {}), notesFor: notesAt, ...(values.quiet ? { quiet: true } : {}), ...(values.verbose ? { verbose: true } : {}), ...(values.open ? { open: true } : {}), ...(identity ? { identity } : {}), outDir, testsDir, vars, mask, ai, out, c, json, ...(junit ? { junit } : {}), ...(str("grep") ? { grep: str("grep")! } : {}), ...(origin ? { origin } : {}), signedOut, minutes, maxActions, allowHosts: list("allow-host"), headed: values.headed === true, ...(asLabel ? { as: asLabel } : {}), relogin: relogin as "auto" | "never", ...(str("owner-host") ? { ownerHost: str("owner-host")! } : {}), ...(values["sign-up"] ? { signUp: true } : {}), ...(values.yes ? { yes: true } : {}), ...(values["measured-only"] ? { measuredOnly: true } : {}), ...(reloadCheckOff(values["no-reload-check"]) ? { noReloadCheck: true } : {}), usage, couldNot });
   }
   if (str("notify") !== undefined || values["notify-all"]) return usage("--notify posts a saved-test run's results: run it with no goal.", "npx contextmachines test --notify https://hooks.slack.com/services/…");
   if (str("grep")) return usage("--grep picks among the saved tests: run it with no goal.", `npx contextmachines test --grep "${str("grep")!.slice(0, 30)}"`);
@@ -1497,11 +1507,16 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   let saved: SavedTest | undefined;
   let savedPath: string;
   let goal: string;
+  /** What a goal's run folder and saved test are named from: a guide's masked goal (GuideRun.named), else the goal. */
+  const namedAs = (words: string) => hooks.guide?.named?.(words) ?? words;
   let url: string;
   /** Said under the header: why a saved test there wasn't replayed. */
   let afresh: string | undefined;
   /** The password the goal wrote out, taken as {password} on a local or test host (testcreds.ts). */
   let tookPassword: string | undefined;
+  /** The goal as typed, and how it was read into its plain line (goal-line.ts): none for a saved test named, a setup or --steps. */
+  let typedGoal: string | undefined;
+  let lineRead: GoalRead | undefined;
   let named = first && /\.json$/i.test(first) ? first : undefined;
   if (named && !hasSaved(named)) return usage(`There's no saved test at ${named}.`);
   // --file <test.json>: this saved test, whatever its name or goal now (testid.ts). With a goal that rewords
@@ -1550,6 +1565,17 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
       if (!typed) return usage("Say where to start: --url <address>.", `npx contextmachines test "${goal.slice(0, 40)}" --url https://yoursite.com`);
       url = startUrl(typed)?.href ?? "";
       if (!url) return usage(`"${typed}" isn't an address.`);
+      // A new goal in casual words is read once into its plain line (goal-line.ts), shown, saved, and run from then on.
+      // Never a sign-in, a setup, a --file run or --steps: those keep the person's own words.
+      if (!setup && !setupRun && !str("steps") && fileGiven === undefined) {
+        typedGoal = goal;
+        // A guide's goal is read for its visible end instead (goal-line.ts guideLineFor): its title keeps the person's words.
+        lineRead = await goalLineFor({ typed: goal, url, ...(ai ? { ai } : {}), asWritten: values["as-written"] === true, testsDir, ...(identity ? { identity } : {}), cacheFile: lineCacheFor(outDir), ...(hooks.guide ? { guide: true } : {}) });
+        if (lineRead.read) ignoreLineCache(outDir);
+        goal = lineRead.goal;
+      }
+      // --question (ask_site): a goal that doesn't read as a question stops here, before any AI or browser.
+      if (values.question === true && !questionOf(goal)) return usage("That isn't a question (how much…, what…, how do I…): run it as a test instead.");
       // A goal that says nothing to do or check is refused before anything is planned (goalcheck.ts): the
       // planner never fills the gap from saved notes. A borderline one is asked of the AI in one short question.
       if (!setup && !setupRun && !str("steps")) {
@@ -1566,7 +1592,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
       goal = takeWrongPassword(goal, url, vars, mask).goal;
       // On a local or test host only, with no --as: the project file's test account the goal signs in as (config-account.ts).
       if (!asLabel && !signedOut && !setup) goal = takeProjectAccount(goal, url, vars, mask, outDir);
-      savedPath = fileGiven !== undefined ? resolve(fileGiven) : setup ? (asLabel ? signInStepsPathFor(outDir, url, asLabel) : setupPathFor(outDir, url)) : setupRun && setupRun.role !== "test" ? setupFileFor(savedPathFor(testsDir, goal, url)) : savedPathFor(testsDir, goal, url, identity);
+      savedPath = fileGiven !== undefined ? resolve(fileGiven) : setup ? (asLabel ? signInStepsPathFor(outDir, url, asLabel) : setupPathFor(outDir, url)) : setupRun && setupRun.role !== "test" ? setupFileFor(savedPathFor(testsDir, namedAs(goal), url)) : (hooks.guide?.testAt ?? savedPathFor(testsDir, namedAs(goal), url, identity));
       if (fileGiven !== undefined) {
         // --file: always this file's test (testid.ts fileRun), also under --no-cache or --replan.
         const run = fileRun(savedPath, goal, withoutSecrets(url), values["no-cache"] === true);
@@ -1670,12 +1696,12 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
     return TEST_EXIT.pass;
   }
 
-  if (!ai && !saved) return usage("A test needs an AI to plan and act: sign in to Claude Code or Codex, or set an API key (see --help).", `${TEST_EXAMPLES[2]} --ai claude-code`);
+  if (!ai && !saved && !hooks.guide?.brain) return usage("A test needs an AI to plan and act: sign in to Claude Code or Codex, or set an API key (see --help).", `${TEST_EXAMPLES[2]} --ai claude-code`);
   const noted: AskTiming[] = [];
   // When the run began, moved on by any time spent waiting for a person (a reworded goal's "weaker").
   let begun = Date.now();
   const timed = ai ? timedAi(ai, noted, () => begun) : undefined;
-  const { runsDir, runDir: firstRunDir } = newRunDir(outDir, goal);
+  const { runsDir, runDir: firstRunDir } = newRunDir(outDir, namedAs(goal));
 
   // The saved session for this host (test --setup's): the test starts signed in. A sign-in starts signed out.
   const authPath = use ? sessionPathFor(outDir, url, use.account.label) : authPathFor(outDir, url);
@@ -1686,11 +1712,12 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
 
   const host = new URL(url).host;
   const live = liveWanted(out);
-  const quiet = values.quiet === true;
-  const list_ = new Checklist(out, c, live, { quiet });
+  const quiet = values.quiet === true || Boolean(hooks.guide);
+  // Off the screen, each step's line as it ends (not with --quiet: one line per test). A guide's: its one working line.
+  const list_ = hooks.guide ? new Checklist(out, c, live, { name: hooks.guide.working, above: () => [], pinned: () => [] }) : new Checklist(out, c, live, { progress: json || !quiet, name: mask(goal), host });
   // A saved test recorded under older rules that can't do what it says is planned again from its goal (runTest does it).
-  // (The same rule runTest uses: never over steps the person wrote, and only with an AI.)
-  const re = saved ? replanOf(saved, { ai: Boolean(ai) }) : undefined;
+  // (The same rule runTest uses: never over steps the person wrote, only with an AI, and never a guide's stop test.)
+  const re = saved ? replanHere(saved, Boolean(ai)) : undefined;
   // The screen size: --viewport (or --phone) for this run, else the saved test's own; desktop when neither says.
   const viewport: ViewportName | undefined = size.name ?? saved?.viewport;
   // The goal read once into a card (goal-card.ts): shown below, handed to the run, saved with the test. A sign-in has none.
@@ -1721,25 +1748,24 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
     rewordKept = { ...(reworded.test.id ? { id: reworded.test.id } : {}), ...(review.labels.includes(LOOSENED_LABEL) ? { loosened: true as const } : {}) };
     rewordSaid = `The Goal was reworded from "${clip(reworded.goal, 120)}": the same test (its steps and checks kept), its goal read again from the new words.`;
   }
-  // "contextmachines · <host> · AI: <provider>", then the goal in bold on its own line.
-  const how = re?.why ? `planned again, AI: ${safe(ai!.via)}` : saved?.draft ? `draft${saved.pendingFrom !== undefined && /^\d{4}-\d{2}-\d{2}/.test(saved.savedAt) ? `, checks kept from ${saved.savedAt.slice(0, 10)}` : ""}${ai ? `, AI: ${safe(ai.via)}` : ""}` : saved ? "replay" : `AI: ${safe(ai!.via)}`;
-  const header = `  ${c.dim([`contextmachines${setup ? " sign-in" : ""}`, safe(host), how, ...(use ? [`as ${safe(use.account.label)}`] : signedIn ? ["signed in"] : []), ...(viewport && viewport !== "desktop" ? [viewportWords(viewportOf(viewport))] : [])].join(" · "))}`;
-  if (!quiet) {
-    list_.log("");
-    // On a terminal it fits one row; in a log it is said whole.
-    list_.log(live ? cut(header, Math.min(columnsOf(out), 100) - 1) : header);
-    for (const line of wrapTo(safe(mask(goal), 2000), Math.min(columnsOf(out), 100) - 3, { whole: true })) list_.log(`  ${c.bold(line)}`);
-    if (carded) list_.log(`  ${c.dim(safe(mask(cardShown(carded.card)), 400))}`);
-    if (afresh) list_.log(`  ${c.dim(safe(afresh, 300))}`);
-    if (rewordSaid) list_.log(`  ${c.dim(safe(mask(rewordSaid), 400))}`);
-    if (notesSkipped) list_.log(`  ${c.dim(safe(notesSkipped, 400))}`);
-    if (re?.why) list_.log(`  ${c.dim(safe(mask(`${REPLANNING}. Why: ${re.why}.`), 400))}`);
-    else if (re?.stale.any) list_.log(`  ${c.dim(safe(mask(`This saved test doesn't do what it says (${staleWhy(re.stale)}): ${staleFix({ ai: Boolean(ai), owned: re.owned })}.`), 400))}`);
-    const typesVar = Object.keys(vars).length > 0 && usesPlaceholder(JSON.stringify([goal, given ?? [], saved?.steps ?? []]));
-    if (setup) list_.log(`  ${c.dim("A sign-in run keeps its video and photos: every box a stored value is typed into shows dots.")}`);
-    else if (typesVar || use) list_.log(`  ${c.dim("The video and photos keep the sign-in: every box a stored value is typed into shows dots.")}`);
-    list_.log("");
-  }
+  // " TEST  contextmachines 1.0.0 ~/app", then where and with what it runs, and anything that changes what runs, dim.
+  const how = re?.why ? `planned again, AI: ${safe(ai?.via ?? "a test's own brain")}` : saved?.draft ? `draft${saved.pendingFrom !== undefined && /^\d{4}-\d{2}-\d{2}/.test(saved.savedAt) ? `, checks kept from ${saved.savedAt.slice(0, 10)}` : ""}${ai ? `, AI: ${safe(ai.via)}` : ""}` : saved ? "replay" : `AI: ${safe(ai?.via ?? "a test's own brain")}`;
+  const about = [[`${setup ? "sign-in · " : ""}${safe(host)}`, how, ...(use ? [`as ${safe(use.account.label)}`] : signedIn ? ["signed in"] : []), ...(viewport && viewport !== "desktop" ? [viewportWords(viewportOf(viewport))] : [])].join(" · ")];
+  if (setup) about.push(safe(mask(goal), 400));
+  const readLine = typedGoal && lineRead ? lineToShow(typedGoal, lineRead) : undefined;
+  if (readLine) about.push(mask(readLine));
+  // A guide's run shows no header: its read-as line is shown with its working line, as test shows it in its header.
+  if (readLine && (hooks.guide?.showsRead || hooks.asked)) list_.log(c.dim(safe(mask(readLine), 400)));
+  if (afresh) about.push(afresh);
+  if (rewordSaid) about.push(mask(rewordSaid));
+  if (notesSkipped) about.push(notesSkipped);
+  if (re?.why) about.push(mask(`${REPLANNING}. Why: ${re.why}.`));
+  else if (re?.stale.any) about.push(mask(`This saved test doesn't do what it says (${staleWhy(re.stale)}): ${staleFix({ ai: Boolean(ai), owned: re.owned })}.`));
+  const typesVar = Object.keys(vars).length > 0 && usesPlaceholder(JSON.stringify([goal, given ?? [], saved?.steps ?? []]));
+  if (setup) about.push("A sign-in run keeps its video and photos: every box a stored value is typed into shows dots.");
+  else if (typesVar || use) about.push("The video and photos keep the sign-in: every box a stored value is typed into shows dots.");
+  const width = out.isTTY ? Math.min(columnsOf(out), 100) - 1 : LOG_WIDTH;
+  if (!quiet) for (const line of headerLines({ version: pageVersion(), project: homeShort(process.cwd(), homedir()), about }, c, width)) list_.log(line);
   list_.start("Opening the site");
 
   const interrupted = () => {
@@ -1757,6 +1783,9 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   /** The account's sign-in could not happen (a refused password, no saved steps and no AI): BLOCKED with its code. */
   let signInBlocked: Extract<SessionResult, { blocked: string }> | undefined;
   const names = [...Object.keys(vars), ...(use ? use.resolver.names() : [])];
+  // A guide's check on another address (guide check --url: a preview or a deploy), as a suite run there: nothing is
+  // healed or saved, and no AI is asked, as the saved test is its own address's.
+  const guideElsewhere = Boolean(hooks.guide && saved && !atHome(saved, url, identity));
   // The test in plain words (test-view.ts), once the plan is made and before the first action; then again after the run.
   let plannedSteps: PlannedStep[] | undefined;
   // Quit at the Keep/Edit moment: nothing is done, every step ends NOT SURE (stopped by you), nothing is saved.
@@ -1764,30 +1793,41 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   let quitAtPlan = false;
   /** What the person kept at the Keep/Edit moment: a run tried again uses it again (they are asked once). */
   let keptEdit: { plan: SavedStep[]; loosened?: true } | undefined;
+  /** How many goal parts the plan said NOT CHECKED: the Checks row says it again once the plan is gone from the screen. */
+  let notChecked = 0;
   const beforeFirstAction = async (plan: PlannedStep[], o: { replay: boolean }) => {
     const shownBefore = plannedSteps !== undefined;
     if (shownBefore) return keptEdit;
     plannedSteps = plan;
     if (quiet || setup) return;
-    const { plannedView, viewTerminalLines } = await import("./test-view.ts");
+    const { plannedView } = await import("./test-view.ts");
     const planned = (steps: readonly PlannedStep[]) => plannedView(steps, { goal, url: publicUrl(url), ...(carded ? { goalCard: carded.card } : {}), replay: o.replay, name: basename(savedPath, ".json"), ...(saved?.id ? { id: saved.id } : {}), ...(noReloadCheck ? { noReloadCheck } : {}) });
-    for (const line of viewTerminalLines(planned(plan), c, mask)) list_.log(line);
-    list_.log("");
+    // The test as planned, as the tree it will run as (run-tree.ts), right after the goal and before the first action.
+    notChecked = notCheckedParts(planned(plan)).length;
+    const shownPlan = [...planLines(planned(plan), c, width, { host, ...(carded ? { card: mask(cardShown(carded.card)) } : {}) }).map((l) => mask(l)), ""];
+    for (const line of shownPlan) list_.log(line);
     // Keep or edit (viewedit.ts), only on a terminal: with --json, in CI, in a pipe or a suite run it never waits.
     const { keepOrEditPlanned, mayAsk, terminalIO } = await import("./test-edit.ts");
     const { viewLines } = await import("../packages/scanner/src/tester/view.ts");
     const interactive = mayAsk({ json, stdinTTY: process.stdin.isTTY, outTTY: out.isTTY });
     if (!interactive) return;
     list_.pause();
+    // Each time the person was asked or told something: one Enter at the first question leaves only the plan and that question to take back.
+    let turns = 0;
+    const io = terminalIO({ out, mask, paint: c.dim });
+    const counted = { ask: (q: string) => (turns++, io.ask(q)), say: (lines: readonly string[]) => ((turns += 2), io.say(lines)), edit: (text: string) => ((turns += 2), io.edit(text)) };
     try {
-      const chose = await keepOrEditPlanned({ goal, url: publicUrl(url), steps: plan as SavedStep[], ...(carded ? { goalCard: carded.card } : {}) }, { interactive, io: terminalIO({ out, mask }), show: (t) => viewLines(planned(t.steps)), name: basename(savedPath, ".json") });
+      const chose = await keepOrEditPlanned({ goal, url: publicUrl(url), steps: plan as SavedStep[], ...(carded ? { goalCard: carded.card } : {}) }, { interactive, io: counted, show: (t) => viewLines(planned(t.steps)), name: basename(savedPath, ".json") });
       if (chose.choice === "quit") {
         quitAtPlan = true;
         stopRun.abort();
         return;
       }
+      // Kept as it was: the plan (and its one question) becomes the live area, so the tree is printed once, at the end.
+      if (turns === 1 && live) out.write(eraseWritten(shownPlan, 1, { columns: columnsOf(out), ...(out.rows ? { rows: out.rows } : {}) }));
       if (!chose.plan) return;
       plannedSteps = chose.plan;
+      notChecked = notCheckedParts(planned(chose.plan)).length;
       keptEdit = { plan: chose.plan, ...(chose.loosened ? { loosened: true as const } : {}) };
       return keptEdit;
     } finally {
@@ -1797,8 +1837,11 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   const runOnce = (session: string | undefined, _again: boolean, dir: string, signInVideo?: string) => runTest({
     goal, url, dir, minutes, maxActions, allowHosts: list("allow-host"), vars, masker: mask, signInGuard: guard, ...siteRun, beforeFirstAction, signal: stopRun.signal,
     ...(carded ? { goalCard: carded.card } : {}),
-    // On a local address only (localhost, 127.0.0.1, *.localhost, *.test), Buy, Checkout and Place order may be pressed.
+    // On a local address only (localhost, 127.0.0.1, *.localhost, *.test), Buy, Checkout and Place order may be pressed (never in a guide's run).
     localShop: true,
+    // A guide's run: photos masked for personal data too, and it stops before its last irreversible press (run.ts).
+    ...(hooks.guide ? { guide: true as const } : {}),
+    ...(hooks.guide?.route ? { knownRoute: hooks.guide.route } : {}),
     // Project files (contextmachines/files/): an upload of "@name" gives only one of them.
     projectFiles: projectFilesDir(outDir),
     ...(siteNotes || (setupRun?.role === "test" && setupRun.notes) ? { siteNotes: [siteNotes, setupRun?.role === "test" ? setupRun.notes : ""].filter(Boolean).join("\n\n") } : {}),
@@ -1809,7 +1852,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
     headed: values.headed === true,
     ...(viewport ? { viewport: viewportOf(viewport) } : {}),
     ...(place.place ? { place: place.place } : {}),
-    ...(timed ? { brain: aiBrain(timed, names, { signIn: Boolean(setup), ...(setup && use ? { signedIn: signedInCheckFor(use.account) } : {}), ...(saved?.visitor ? { visitor: true } : {}), ...(measuredOnly ? { measuredOnly } : {}) }) } : {}),
+    ...(guideElsewhere ? { noHeal: true } : hooks.guide?.brain ? { brain: hooks.guide.brain } : timed ? { brain: aiBrain(timed, names, { signIn: Boolean(setup), ...(setup && use ? { signedIn: signedInCheckFor(use.account) } : {}), ...(saved?.visitor ? { visitor: true } : {}), ...(measuredOnly ? { measuredOnly } : {}), ...(hooks.guide ? { guide: true } : {}) }) } : {}),
     ...(measuredOnly ? { measuredOnly } : {}),
     ...(noReloadCheck ? { noReloadCheck } : {}),
     ...(saved ? { saved } : {}),
@@ -1836,7 +1879,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
       };
       const first = await ensureSession(need);
       const ran = await runSignedIn(need, async (session, again, signInVideo) => {
-        if (again) runDir = newRunDir(outDir, goal).runDir;
+        if (again) runDir = newRunDir(outDir, namedAs(goal)).runDir;
         return runOnce(session, again, runDir, signInVideo);
       }, first);
       if (!ran.outcome) {
@@ -1859,6 +1902,7 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
       if (signInBlocked) {
         // The account couldn't sign in: BLOCKED with its code and the fix, never a test failure.
         const said = mask(signInBlocked.blocked);
+        hooks.guide?.couldNot?.(redact(said));
         process.stderr.write(`${ec.yellow("■")} BLOCKED ${safe(said, 1000)}\n`);
         if (junit) writeJunit(junit, [{ name: basename(savedPath, ".json"), host: hostSlug(url), couldNot: said, ms: Date.now() - begun }], Date.now() - begun);
         if (json) process.stdout.write(`${JSON.stringify({ ok: false, exit: TEST_EXIT.unsure, verdict: "blocked", code: signInBlocked.code, error: said })}\n`);
@@ -1874,29 +1918,47 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   const { result } = outcome;
   // The card goes with the result (result.json), so a wrong card can be seen.
   if (carded) result.goalCard = carded.card;
+  // The words as typed and how they were read: in result.json, the report and --json.
+  if (typedGoal && lineRead) {
+    Object.assign(result, readAsJson(typedGoal, lineRead, mask));
+  }
+  /** What the save keeps of the reading: the typed words, when the goal saved is their line. */
+  const typedKept = typedGoal && lineRead?.read && "line" in lineRead.read && lineRead.read.kind !== "guide" && lineRead.goal !== typedGoal ? { typed: [typedGoal], lineRules: LINE_RULES_VERSION } : {};
 
   // What it wrote.
   const totals = aiTotals(noted);
   const tokens = totals?.tokens ? `${tokenCount(totals.tokens)} tokens` : totals?.asks ? `${totals.asks} AI asks` : "no AI";
-  // What it cost, only when something was asked.
-  const cost = !totals?.asks ? "" : ai?.plan ? `on your ${ai.agent === "codex" ? "Codex" : "Claude Code"} plan` : totals.costUsd !== undefined ? `$${totals.costUsd.toFixed(4)}` : "";
   const files: Record<string, string> & { report: string } = { ...writeRun(runsDir, runDir, result, { ...(ai && !result.replay ? { via: ai.via } : {}), tokens, totals }) };
   // A --cases run (a benchmark) saves nothing as a test unless it was given --save.
   if (quitAtPlan) list_.log(`  ${c.dim("Quit before the first action: nothing was done, and nothing is saved.")}`);
   else if (outcome.save && (setup || process.env.CONTEXTMACHINES_NO_SAVE !== "1")) {
     if (setup) mkdirSync(dirname(savedPath), { recursive: true, mode: 0o700 });
+    // A guide's check saves a heal beside its redraft (GuideRun.saveTo), never over the saved test.
+    const saveAt = hooks.guide?.saveTo ?? savedPath;
     // A new test is saved at the size it ran at; a saved one keeps its own (a --viewport run is for this run only).
-    const notSaved = writeSaved(savedPath, { ...outcome.save, ...rewordKept, ...(carded && carded.source !== "code" ? { goalCard: carded.card, goalCardRules: CARD_RULES_VERSION } : {}), ...(!saved && size.name ? { viewport: size.name } : {}), ...(use ? { as: use.account.label } : {}), ...(setupRun?.role === "test" ? { ...(setupRun.before ? { before: setupRun.before } : {}), ...(setupRun.after ? { after: setupRun.after } : {}) } : {}) }, mask);
+    const notSaved = writeSaved(saveAt, { ...outcome.save, ...rewordKept, ...typedKept, ...(carded && carded.source !== "code" ? { goalCard: carded.card, goalCardRules: CARD_RULES_VERSION } : {}), ...(!saved && size.name ? { viewport: size.name } : {}), ...(use ? { as: use.account.label } : {}), ...(setupRun?.role === "test" ? { ...(setupRun.before ? { before: setupRun.before } : {}), ...(setupRun.after ? { after: setupRun.after } : {}) } : {}) }, mask);
     // Sign-in steps sit beside the session, owner-only like it (they hold no value, only {names}).
     if (setup && !notSaved) chmodSync(savedPath, 0o600);
     // A test whose checks a person kept is never saved looser by a run (cache.ts writeSaved): said, the file left as it was.
     if (notSaved) list_.log(`  ${c.yellow("!")} ${safe(mask(notSaved), 600)}`);
-    else files.saved = savedPath;
-  } else if (outcome.draft && !setup && (!setupRun || setupRun.role === "test") && mayWriteDraft({ onDisk: onDiskAt(savedPath), goal, url: withoutSecrets(url), noSave: process.env.CONTEXTMACHINES_NO_SAVE === "1", noCache: values["no-cache"] === true })) {
+    else files.saved = saveAt;
+  } else if (outcome.walk && hooks.guide?.keepsWalk?.(result) && process.env.CONTEXTMACHINES_NO_SAVE !== "1") {
+    // A guide that walked every step, its end unconfirmed: every step, so guide check walks it again with no AI.
+    const saveAt = hooks.guide.saveTo ?? savedPath;
+    const notSaved = writeSaved(saveAt, { ...outcome.walk, ...typedKept, ...(carded && carded.source !== "code" ? { goalCard: carded.card, goalCardRules: CARD_RULES_VERSION } : {}), ...(!saved && size.name ? { viewport: size.name } : {}), ...(use ? { as: use.account.label } : {}) }, mask);
+    if (notSaved) list_.log(`  ${c.yellow("!")} ${safe(mask(notSaved), 600)}`);
+    else files.saved = saveAt;
+  } else if (outcome.draft && !setup && !hooks.guide?.saveTo && (!setupRun || setupRun.role === "test") && mayWriteDraft({ onDisk: onDiskAt(savedPath), goal, url: withoutSecrets(url), noSave: process.env.CONTEXTMACHINES_NO_SAVE === "1", noCache: values["no-cache"] === true })) {
     // A NOT SURE or FAIL keeps a draft (draft.ts): where nothing is saved, or over this goal's own draft.
-    const notSaved = writeSaved(savedPath, { ...outcome.draft, ...rewordKept, ...(carded && carded.source !== "code" ? { goalCard: carded.card, goalCardRules: CARD_RULES_VERSION } : {}), ...(!saved && size.name ? { viewport: size.name } : {}), ...(use ? { as: use.account.label } : {}), ...(setupRun?.role === "test" ? { ...(setupRun.before ? { before: setupRun.before } : {}), ...(setupRun.after ? { after: setupRun.after } : {}) } : {}) }, mask);
+    const notSaved = writeSaved(savedPath, { ...outcome.draft, ...rewordKept, ...typedKept, ...(carded && carded.source !== "code" ? { goalCard: carded.card, goalCardRules: CARD_RULES_VERSION } : {}), ...(!saved && size.name ? { viewport: size.name } : {}), ...(use ? { as: use.account.label } : {}), ...(setupRun?.role === "test" ? { ...(setupRun.before ? { before: setupRun.before } : {}), ...(setupRun.after ? { after: setupRun.after } : {}) } : {}) }, mask);
     if (notSaved) list_.log(`  ${c.yellow("!")} ${safe(mask(notSaved), 600)}`);
     else files.draft = savedPath;
+  } else if (outcome.upToStop && hooks.guide?.keepsStop?.(result) && process.env.CONTEXTMACHINES_NO_SAVE !== "1") {
+    // A guide that stopped before its last press: its steps up to it, so guide check can prove it to that same press.
+    const saveAt = hooks.guide.saveTo ?? savedPath;
+    const notSaved = writeSaved(saveAt, { ...outcome.upToStop, ...typedKept, ...(carded && carded.source !== "code" ? { goalCard: carded.card, goalCardRules: CARD_RULES_VERSION } : {}), ...(!saved && size.name ? { viewport: size.name } : {}), ...(use ? { as: use.account.label } : {}) }, mask);
+    if (notSaved) list_.log(`  ${c.yellow("!")} ${safe(mask(notSaved), 600)}`);
+    else files.saved = saveAt;
   }
   if (junit) {
     writeJunit(junit, [{ name: basename(savedPath, ".json"), host: hostSlug(url), result, ms: result.ms }], result.ms);
@@ -1905,11 +1967,13 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
   const sessionSaved = Boolean(setup && result.verdict === "pass" && existsSync(authPath));
 
   const exit = VERDICT_EXIT[result.verdict];
+  // A guide's run: the guide is written from it, and says the end itself.
+  if (hooks.guide) return hooks.guide.done({ result, runDir, savedPath, files });
+  // A question asked with ask: it says the end itself, in a few lines.
+  if (hooks.asked) return hooks.asked({ result: { ...result, url: publicUrl(result.url) }, files, exit });
   if (json) {
     process.stdout.write(`${JSON.stringify({ ok: exit === 0, exit, ...result, url: publicUrl(result.url), ai: totals ?? null, ...(setup ? { session: sessionSaved ? shown(authPath) : null } : {}), files: Object.fromEntries(Object.entries(files).map(([k, p]) => [k, shown(p)])) }, null, 2)}\n`);
   }
-  // Wrapped to a terminal's width; in a log, each field on one line, whole.
-  const width = out.isTTY ? Math.min(columnsOf(out), 100) - 1 : LOG_WIDTH;
   const nudge = notesNudge(result, `${shown(notesWhere)} (or --context "…")`);
   const fix = result.verdict === "blocked" ? blockedFix(result) : undefined;
   if (quiet) {
@@ -1918,36 +1982,89 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
     await openReport(files.report, values.open === true, out);
     return exit;
   }
-  list_.log("");
-  // The test in plain words again, each step ticked or crossed (test-view.ts).
-  if (!setup && result.steps.length) {
-    const { ranView, viewTerminalLines } = await import("./test-view.ts");
-    for (const line of viewTerminalLines(ranView(result, plannedSteps ? { steps: plannedSteps, ...(carded ? { goalCard: carded.card } : {}) } : saved, basename(savedPath, ".json")), c, mask)) list_.log(line);
-    list_.log("");
-  }
-  // The verdict: a box for what didn't pass (what was expected, what it saw, where, what to do), a line for a PASS.
-  for (const line of verdictLines(result, goal, c, width, linksWanted(out), { ...(fix ? { fix } : {}), ...(nudge && !json ? { nudge } : {}) })) list_.log(line);
-  if (result.reloadCheckOff) list_.log(`  ${c.dim(safe(result.reloadCheckOff, 300))}`);
-  if (result.startWarning) list_.log(`  ${c.dim(`${safe(redact(startWarningWords(result.startWarning)), 200)}: check the address (the test ran at the address as given)`)}`);
-  list_.log("");
-  // Where to watch it: the report plays the video, so the link opens the report.
-  for (const line of linkLines({ report: files.report, ...(files.video ? { video: files.video } : {}) }, shown, c, linksWanted(out))) list_.log(line);
-  if (sessionSaved) list_.log(`    ${c.dim("Signed in")}  session saved to ${shown(authPath)} ${c.dim(`(git-ignored, only you can read it) · ${use ? `tests run --as ${safe(use.account.label)} on ${safe(host)} start signed in` : `tests on ${safe(host)} now start signed in`}`)}`);
-  else if (setup && result.verdict === "pass") list_.log(`  ${c.bold("The sign-in passed, but its session couldn't be saved.")} ${c.dim("Run the sign-in again; if it happens again, delete the .auth folder's file for this host first.")}`);
-  if (files.saved && !setup) list_.log(`    ${c.dim("Saved ")}    ${shown(files.saved)} ${c.dim(`· ${saved?.draft ? "no longer a draft, " : ""}next run replays it`)}`);
-  else if (files.draft && !setup) list_.log(`    ${c.dim("Draft ")}    ${shown(files.draft)} ${c.dim("· the steps that passed are replayed next run, the rest done again against the same checks (--replan to plan afresh)")}`);
-  else if (result.replay && !setup) list_.log(`    ${c.dim("Saved ")}    ${shown(savedPath)} ${c.dim("· replayed (--no-cache to plan afresh)")}`);
+  const links = linksWanted(out);
   const frozen = setup ? undefined : frozenCheckLine(saved, result);
-  if (frozen) list_.log(`  ${c.dim(safe(mask(frozen), 400))}`);
-  if (files.junit) list_.log(`    ${c.dim("JUnit ")}    ${shown(files.junit)}`);
-  // Footnotes, dim: what the report has more of.
-  if (result.friction.length) list_.log(`  ${c.dim(`${frictionCount(result.friction.length)} (see the report)`)}`);
-  if (result.accessibility?.pages) list_.log(`  ${c.dim(a11yLine(result.accessibility))}`);
-  const judgedWords = result.judged ? `${result.judged} step${result.judged === 1 ? "" : "s"} ${JUDGED_LABEL}` : "";
-  list_.log(footerLine({ ms: result.ms, passed: result.passed, steps: result.steps.length, how: [judgedWords, howWords({ replayed: Boolean(result.replay), asks: totals?.asks ?? 0, tokens: totals?.tokens || totals?.asks ? tokens : "", cost })].filter(Boolean).join(" · ") }, c));
+  // The tree: the site, the test, each step (run-tree.ts); a question's answer under it.
+  const entry: TreeEntry = { name: mask(goal), host, result, report: files.report, ...(fix ? { fix } : {}), ...(nudge && !json ? { nudge } : {}), ...(frozen && result.verdict !== "pass" ? { notes: [mask(frozen)] } : {}) };
+  const noun = result.question || result.answer || result.answerMiss ? "question" : "test";
+  for (const line of [groupLine(host, [entry], c, noun), ...testLines(entry, c, width, { steps: !setup })]) list_.log(line);
+  const answer = answerLines(result, c, width);
+  if (answer.length) for (const line of ["", ...answer]) list_.log(line);
+  // What didn't pass, whole: its section (what was expected, what it saw, the step, where, what to do).
+  for (const line of sectionLines([entry], c, width, { shown, ...(links ? { links } : {}) })) list_.log(line);
+  // The summary rows.
+  const aiWords = aiRowWords(totals, ai, Boolean(result.replay));
+  const endLink = result.verdict === "pass" && asksForLink(goal) && result.endUrl && /^https?:\/\//i.test(result.endUrl) ? result.endUrl : undefined;
+  const tests = testsWords(tallyOf([entry]), c);
+  // The steps' counts only when they say more than the test's (more than one step, or a step that ended otherwise).
+  const steps = result.steps.length ? stepsWords(result.steps, c) : undefined;
+  /** Room for a path in a row, after its label. */
+  const pathRoom = width - VALUE_COLUMN;
+  const rows: [string, string | undefined][] = [
+    ["Tests", tests],
+    ["Steps", steps !== tests ? steps : undefined],
+    ["Checks", checksWords([result], { notChecked: stillNotChecked(result, notChecked) })],
+    ["AI", aiWords],
+    ["Duration", seconds(result.ms)],
+    ["Report", result.verdict === "pass" ? pathLink(files.report, shown(files.report), pathRoom, links) : undefined],
+    ["Link", endLink ? (links ? linked(endLink, endLink) : endLink) : undefined],
+    ["Signed in", sessionSaved ? `session saved to ${shown(authPath)} ${c.dim(`(${SESSION_KEPT}) · ${use ? `tests run --as ${safe(use.account.label)} on ${safe(host)} start signed in` : `tests on ${safe(host)} now start signed in`}`)}` : undefined],
+    ["Note", setup && result.verdict === "pass" && !sessionSaved ? `${c.bold("The sign-in passed, but its session couldn't be saved.")} ${c.dim("Run the sign-in again; if it happens again, delete the .auth folder's file for this host first.")}` : undefined],
+    ["Saved", files.saved && !setup ? `${pathLink(files.saved, shown(files.saved), pathRoom, links)} ${c.dim(`· ${saved?.draft ? "no longer a draft, " : ""}${result.verdict === "pass" && result.answer?.kind === "fact" ? "next run checks the answer again" : "next run replays it"}`)}` : result.replay && !setup && !files.draft ? `${shown(savedPath)} ${c.dim("· replayed (--no-cache to plan afresh)")}` : undefined],
+    ["Draft", files.draft && !setup ? `${pathLink(files.draft, shown(files.draft), pathRoom, links)} ${c.dim("· passed steps replay next run")}` : undefined],
+    ["Note", frozen && result.verdict === "pass" ? c.dim(safe(mask(frozen), 400)) : undefined],
+    ["Note", result.reloadCheckOff ? c.dim(safe(result.reloadCheckOff, 300)) : undefined],
+    ["Note", result.startWarning ? `${safe(redact(startWarningWords(result.startWarning)), 200)}: check the address (the test ran at the address as given)` : undefined],
+    ["JUnit", files.junit ? shown(files.junit) : undefined],
+  ];
+  list_.log("");
+  for (const [label, value] of rows) if (value) for (const line of row(label, value, c, width)) list_.log(line);
+  for (const line of notPassedRows([entry], c, width)) list_.log(line);
+  // --verbose: everything the run said before, as it said it: the test in plain words with ticks, the box, the files and the counts.
+  if (values.verbose === true) for (const line of await verboseLines(result, { goal, c, width, links, mask, fix, nudge: json ? undefined : nudge, files, savedPath, view: !setup ? (plannedSteps ? { steps: plannedSteps, ...(carded ? { goalCard: carded.card } : {}) } : saved) : undefined, how: aiWords })) list_.log(line);
   list_.log("");
   await openReport(files.report, values.open === true, out);
   return exit;
+}
+
+/**
+ * What --verbose adds after a suite's summary rows: for each test that ran, its name, its verdict box (or
+ * PASS line), its video and report, and its time, steps and AI use, as a run of several said before.
+ */
+function suiteVerboseLines(entries: readonly { name: string; title?: string; result?: TestResult; report?: string; ai?: string }[], o: { c: Colors; width: number; links: Links | undefined }): string[] {
+  const { c } = o;
+  const lines: string[] = [];
+  for (const e of entries) {
+    const r = e.result;
+    if (!r) continue;
+    const name = e.title ?? e.name;
+    lines.push("", `  ${c.bold(safe(name, 600))}`, ...verdictLines(r, name, c, o.width, o.links, r.verdict === "blocked" ? { fix: blockedFix(r) } : {}));
+    if (e.report) lines.push(...linkLines({ report: e.report, ...(r.video ? { video: join(dirname(e.report), r.video) } : {}) }, shown, c, o.links));
+    lines.push(footerLine({ ms: r.ms, passed: r.passed, steps: r.steps.length, how: e.ai ?? "" }, c));
+  }
+  return lines;
+}
+
+/**
+ * What --verbose adds after the summary: the test in plain words with each step ticked or crossed, the
+ * verdict as a box (or the PASS line and its notes), both files with their paths, what the report has
+ * more of, and the old one-line footer. The same words as before; nothing here is left out of a plain run
+ * that explains a verdict.
+ */
+async function verboseLines(result: TestResult, o: { goal: string; c: Colors; width: number; links: Links | undefined; mask: (s: string) => string; fix?: string; nudge?: string; files: { report: string; video?: string }; savedPath: string; view?: { steps: readonly PlannedStep[]; goalCard?: SavedTest["goalCard"] } | SavedTest; how: string }): Promise<string[]> {
+  const { c } = o;
+  const lines = [""];
+  if (o.view !== undefined || result.steps.length) {
+    const { ranView, viewTerminalLines } = await import("./test-view.ts");
+    lines.push(...viewTerminalLines(ranView(result, o.view as Parameters<typeof ranView>[1], basename(o.savedPath, ".json")), c, o.mask), "");
+  }
+  lines.push(...verdictLines(result, o.goal, c, o.width, o.links, { ...(o.fix ? { fix: o.fix } : {}), ...(o.nudge ? { nudge: o.nudge } : {}) }), "");
+  lines.push(...linkLines({ report: o.files.report, ...(o.files.video ? { video: o.files.video } : {}) }, shown, c, o.links));
+  if (result.friction.length) lines.push(`  ${c.dim(`${frictionCount(result.friction.length)} (see the report)`)}`);
+  if (result.accessibility?.pages) lines.push(`  ${c.dim(a11yLine(result.accessibility))}`);
+  const judgedWords = result.judged ? `${result.judged} step${result.judged === 1 ? "" : "s"} ${JUDGED_LABEL}` : "";
+  lines.push(footerLine({ ms: result.ms, passed: result.passed, steps: result.steps.length, how: [judgedWords, o.how].filter(Boolean).join(" · ") }, c));
+  return lines;
 }
 
 /**
@@ -1956,6 +2073,9 @@ export async function runTestCommand(argv: string[], hooks: TestCommandHooks): P
  * "Ended on", one click away. The box always shows for a run that didn't pass.
  */
 export function verdictLines(result: TestResult, goal: string, c: Colors, width: number, links: Links | undefined, box: { fix?: string; nudge?: string } = {}): string[] {
+  const answer = answerLines(result, c, width);
+  // An answer's "Seen on" already says where it ended: no "Ended on" under it.
+  if (answer.length) return answer;
   const lines = result.verdict === "pass" ? passLine(result, c, width) : verdictBox(result, c, width, box);
   const endLink = endLinkLine(result.endUrl, c, links, result.verdict === "pass" && asksForLink(goal));
   return endLink ? [...lines, endLink] : lines;
@@ -1977,24 +2097,9 @@ const defaultOpen = async (path: string): Promise<boolean> => {
   return opener ? openFile(opener, path) : false;
 };
 
-/**
- * After a run of several tests: only those that didn't pass, each in its verdict box (named), with where
- * to watch it. Nothing when every test passed.
- */
 /** How wide a box is drawn in a log (a pipe, CI): wide enough that each field is one line, whole, and greppable. */
 export const LOG_WIDTH = 10_000;
 
-export function failureBoxes(entries: readonly { name: string; result?: TestResult; report?: string }[], c: Colors, width: number, json = false, links = linksWanted(process.stdout)): string[] {
-  const lines: string[] = [];
-  for (const e of entries) {
-    if (!e.result || e.result.verdict === "pass") continue;
-    const fix = e.result.verdict === "blocked" ? blockedFix(e.result) : undefined;
-    const nudge = json ? undefined : notesNudge(e.result, "contextmachines/context.md (or --context \"…\")");
-    lines.push("", ...verdictBox(e.result, c, width, { name: e.name, ...(fix ? { fix } : {}), ...(nudge ? { nudge } : {}) }));
-    if (e.report) lines.push(...linkLines({ report: e.report, ...(e.result.video ? { video: join(dirname(e.report), e.result.video) } : {}) }, shown, c, links));
-  }
-  return lines;
-}
 
 /**
  * Why a goal isn't one (goalcheck.ts), or nothing when it is: the local rule first, and for a borderline
@@ -2099,6 +2204,8 @@ export interface SuiteOptions {
   fetch?: typeof fetch;
   /** --quiet: one line per test, and the summary. */
   quiet?: boolean;
+  /** --verbose: what the summary leaves to the reports too (where people got stuck). */
+  verbose?: boolean;
   /** --open: the first report of a test that didn't pass, in the browser at the end (on a terminal only). */
   open?: boolean;
   usage(said: string, fix?: string): number;
@@ -2165,21 +2272,63 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
   const noted: AskTiming[] = [];
   const begun = Date.now();
   const timed = o.ai ? timedAi(o.ai, noted, begun) : undefined;
-  const width = Math.min(columnsOf(out), 100) - 1;
+  // Wrapped to a terminal's width; in a log, each line whole.
+  const width = out.isTTY ? Math.min(columnsOf(out), 100) - 1 : LOG_WIDTH;
+  const links = linksWanted(out);
   const say = (line = "") => out.write(`${line}\n`);
-  say("");
   const moved = Boolean(o.origin) && picked.some((t) => t.saved && !atHome(t.saved, onOrigin(t.saved.url, o.origin), o.identity));
-  const aiWords = moved ? "on another address: nothing is healed or saved" : o.ai ? `AI for drafts and healing: ${safe(o.ai.via)}` : "no AI: drafts, and steps that need healing, are not sure";
-  say(`  ${c.dim("contextmachines ·")} ${c.bold(`${picked.length} saved test${picked.length === 1 ? "" : "s"}`)} ${c.dim(`· ${shown(o.testsDir)}${o.grep ? ` · matching "${safe(o.grep)}"` : ""}${lastFailed ? ` · whose last run didn't pass (of ${onTests.length})` : ""}${off.length ? ` · ${off.length} turned off` : ""}${o.origin ? ` · on ${safe(new URL(o.origin).host)}` : ""} · ${aiWords}`)}`);
-  say("");
+  const aiAbout = moved ? "on another address: nothing is healed or saved" : o.ai ? `AI for drafts and healing: ${safe(o.ai.via)}` : "no AI: drafts, and steps that need healing, are not sure";
+  // What narrowed the run is said, so a short list can't read as the whole of them.
+  const narrowed = [o.grep ? `matching "${safe(o.grep)}"` : "", lastFailed ? `whose last run didn't pass (of ${onTests.length})` : "", off.length ? `${off.length} turned off` : ""].filter(Boolean);
+  const siteWords = o.origin ? safe(new URL(o.origin).host) : [...new Set(picked.flatMap((t) => (t.saved ? [new URL(t.saved.url).host] : [])))].slice(0, 3).join(", ");
+  const about = [[siteWords, `${picked.length} saved test${picked.length === 1 ? "" : "s"}`, ...narrowed, aiAbout].filter(Boolean).join(" · ")];
+  for (const line of headerLines({ version: pageVersion(), project: homeShort(process.cwd(), homedir()), about }, c, width)) say(line);
 
   const interrupted = () => {
     process.stderr.write(`${c.yellow("!")} Stopped.\n`);
     process.exit(TEST_EXIT.interrupted);
   };
   process.once("SIGINT", interrupted);
-  const entries: (SuiteEntry & { file: string; report?: string; draft?: true; healed?: number; notRun?: string; flaky?: number })[] = [];
-  const mark = { pass: verdictMark("pass", c), fail: verdictMark("fail", c), blocked: verdictMark("blocked", c), not_sure: verdictMark("not_sure", c) } as const;
+  /**
+   * Each test run, as JUnit, the JSON and the tree take it. `name` is its file's name (JUnit, the JSON);
+   * `title` its goal, for the tree; `tries` how long it took over every try; `ai` its AI use, for --verbose.
+   */
+  const entries: (SuiteEntry & { file: string; site: string; title?: string; report?: string; draft?: true; healed?: number; notRun?: string; flaky?: number; tail?: string[]; retried?: string; notes?: string[]; tries?: number; ai?: string })[] = [];
+  /** An entry as the tree shows it (run-tree.ts). */
+  const treeOf = (e: (typeof entries)[number]): TreeEntry => {
+    const fix = e.result?.verdict === "blocked" ? blockedFix(e.result) : undefined;
+    const nudge = e.result && !o.json ? notesNudge(e.result, "contextmachines/context.md (or --context \"…\")") : undefined;
+    return { name: e.title ?? e.name, host: e.site, ...(e.tries ? { ms: e.tries } : {}), ...(e.result ? { result: e.result } : {}), ...(e.couldNot ? { couldNot: e.couldNot } : {}), ...(e.notRun ? { notRun: e.notRun } : {}), ...(e.report ? { report: e.report } : {}), tail: [...(e.tail ?? []), ...(e.flaky ? [`flaky: passed on try ${e.flaky}`] : [])], ...(e.retried ? { retried: e.retried } : {}), ...(fix ? { fix } : {}), ...(nudge ? { nudge } : {}), ...(e.notes ? { notes: e.notes } : {}) };
+  };
+  /** The site being run now: its tests' lines wait under it, and print with its line once the next site begins or the run ends. */
+  let group: { host: string; entries: TreeEntry[]; lines: string[] } | undefined;
+  const flush = () => {
+    if (!group) return;
+    if (group.entries.length) for (const line of [groupLine(group.host, group.entries, c), ...group.lines]) say(line);
+    group = undefined;
+  };
+  const groupFor = (host: string) => {
+    if (group?.host !== host) {
+      flush();
+      group = { host, entries: [], lines: [] };
+    }
+    return group;
+  };
+  /** The entries written since last time, each under its site. */
+  let shownTill = 0;
+  const showNew = () => {
+    for (const e of entries.slice(shownTill)) {
+      const tree = treeOf(e);
+      const g = groupFor(e.site);
+      g.entries.push(tree);
+      // --quiet: one line per test, as before; else its lines in the tree.
+      g.lines.push(...(o.quiet && e.result ? [`   ${quietLine(tree.name, e.result, shown(e.report ?? ""), c)}`] : testLines(tree, c, width)));
+    }
+    shownTill = entries.length;
+  };
+  /** Which of the picked tests is running, for the live area: "2/5". */
+  let at = 0;
+  const pinned = () => [...row("Tests", testsWords(tallyOf(entries.slice(0, shownTill).map(treeOf)), c, picked.length), c, width), ...row("AI", aiRowWords(aiTotals(noted), o.ai, !noted.length), c, width), ...row("Duration", seconds(Date.now() - begun), c, width)];
   /** Hosts whose bot check stopped a test: the rest of their tests aren't started (each would only meet it again). */
   const walled = new Set<string>();
   /** One sign-in guard for the whole suite: a refused password stops that account for every test after it. */
@@ -2202,22 +2351,23 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
    * One saved test, run and reported (an entry). `as`: a setup or clean-up's line name, its notes (what the
    * setup made, for the test after it) and what its After may delete. Its result, when it ran.
    */
-  const runOne = async (t: (typeof picked)[number], as: { name?: string; notes?: string; mayRemove?: string[] } = {}): Promise<TestResult | undefined> => {
+  const runOne = async (t: (typeof picked)[number], as: { name?: string; title?: string; notes?: string; mayRemove?: string[] } = {}): Promise<TestResult | undefined> => {
       const name = as.name ?? basename(t.file, ".json");
       const host = basename(dirname(t.file));
       if (!t.saved) {
-        say(`  ${c.red("×")} ${c.bold(safe(name))} ${c.dim("couldn't run")}`);
-        say(`       ${c.red(safe(t.error ?? "", 500))}`);
-        entries.push({ name, host, file: t.file, couldNot: t.error ?? "couldn't be read", ms: 0 });
+        entries.push({ name, host, site: host, file: t.file, couldNot: t.error ?? "couldn't be read", ms: 0 });
         return undefined;
       }
       const saved = t.saved;
+      /** Its name in the tree: its goal (a setup's or clean-up's, the test's goal and which), never its file's name. */
+      const title = as.title ?? mask(saved.goal);
       const url = onOrigin(saved.url, o.origin);
+      const site = new URL(url).host;
+      groupFor(site);
       // On another address (a preview), nothing is healed or saved: the saved test is its own address's.
       const elsewhere = !atHome(saved, url, o.identity);
       if (walled.has(new URL(url).host)) {
-        say(`  ${c.dim("–")} ${c.bold(safe(name))} ${c.dim(`· ${safe(new URL(url).host)} · not run: ${WALL_NOT_RUN}`)}`);
-        entries.push({ name, host, file: t.file, notRun: WALL_NOT_RUN, ms: 0 });
+        entries.push({ name, title, host, site, file: t.file, notRun: WALL_NOT_RUN, ms: 0 });
         return undefined;
       }
       // A test account: the one the test was saved with, or --as (never a visitor's test, nor --signed-out).
@@ -2226,8 +2376,7 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
       if (label) {
         const found = accountFor({ outDir: o.outDir, url, label, store: defaultStore(o.outDir), ...(o.ownerHost ? { ownerHost: o.ownerHost } : {}) });
         if ("error" in found) {
-          say(`  ${c.red("×")} ${c.bold(safe(name))} ${c.dim("couldn't run:")} ${safe(found.error, 500)}`);
-          entries.push({ name, host, file: t.file, couldNot: found.error, ms: 0 });
+          entries.push({ name, title, host, site, file: t.file, couldNot: found.error, ms: 0 });
           return undefined;
         }
         use = found;
@@ -2235,29 +2384,26 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
       const authPath = use ? sessionPathFor(o.outDir, url, use.account.label) : authPathFor(o.outDir, url);
       const signedIn = !o.signedOut && (Boolean(use) || existsSync(authPath));
       const size = o.viewport ?? saved.viewport;
-      /** What this test ran as, said on its one line: a draft, an account, signed in, a screen size. */
-      const about = [new URL(url).host, saved.draft ? "draft" : "", use ? `as ${safe(use.account.label)}` : signedIn ? "signed in" : "", size && size !== "desktop" ? viewportWords(viewportOf(size)) : ""].filter(Boolean);
+      /** What this test ran as, said on its line: a draft, an account, signed in, a screen size. */
+      const about = [saved.draft ? "draft" : "", use ? `as ${safe(use.account.label)}` : signedIn ? "signed in" : "", size && size !== "desktop" ? viewportWords(viewportOf(size)) : ""].filter(Boolean);
       const missing = varsUsed(saved).filter((n) => !(n in o.vars) && !use?.resolver.has(n));
       if (missing.length) {
         const why = `it types ${missing.map((n) => `{${n}}`).join(", ")}: pass ${giveVar(missing)}`;
-        say(`  ${c.red("×")} ${c.bold(safe(name))} ${c.dim("couldn't run:")} ${safe(why)}`);
-        entries.push({ name, host, file: t.file, couldNot: why, ms: 0 });
+        entries.push({ name, title, host, site, file: t.file, couldNot: why, ms: 0 });
         return undefined;
       }
       // The owner's tokens for this host (once per host in the suite), sent only there.
       const hostKey = new URL(url).host;
       if (!sites.has(hostKey)) sites.set(hostKey, await siteAccessFor({ outDir: o.outDir, url, store: defaultStore(o.outDir), ...(o.ownerHost ? { ownerHost: o.ownerHost } : {}) }));
-      const site = sites.get(hostKey)!;
-      if (site.error) {
-        say(`  ${c.red("×")} ${c.bold(safe(name))} ${c.dim("couldn't run:")} ${safe(site.error, 500)}`);
-        entries.push({ name, host, file: t.file, couldNot: site.error, ms: 0 });
+      const access = sites.get(hostKey)!;
+      if (access.error) {
+        entries.push({ name, title, host, site: hostKey, file: t.file, couldNot: access.error, ms: 0 });
         return undefined;
       }
       // This test's site's notes only (a suite may hold tests of several sites).
       const notesHere = o.notesFor ? o.notesFor(url, saved.identity) : { notes: o.siteNotes };
       if (notesHere.problem) {
-        say(`  ${c.red("×")} ${c.dim("couldn't run:")} ${safe(notesHere.problem, 500)}`);
-        entries.push({ name, host, file: t.file, couldNot: notesHere.problem, ms: 0 });
+        entries.push({ name, title, host, site, file: t.file, couldNot: notesHere.problem, ms: 0 });
         return undefined;
       }
       const suiteNotes = notesHere.notes;
@@ -2266,21 +2412,21 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
       const { runsDir, runDir: firstDir } = newRunDir(o.outDir, saved.goal);
       let runDir = firstDir;
       let outcome: Awaited<ReturnType<typeof runTest>>;
-      // One live line while it runs (on a terminal); the test's one line when it ends.
-      const live = new Checklist(out, c, liveWanted(out), { quiet: true, prefix: name });
+      // The live area while it runs (on a terminal): the site, the tests done there, this one; its lines when it ends.
+      const live = new Checklist(out, c, liveWanted(out), { progress: o.json, name: title, above: () => [` ${c.bold(c.yellow("❯"))} ${siteBadge(site, c)} ${c.dim(`${at}/${picked.length}`)}`, ...(group?.host === site ? group.lines : [])], pinned });
       live.start("Opening the site");
       const runOnce = (session: string | undefined, _again: boolean, signInVideo?: string) => runTest({
         goal: saved.goal, url, saved, dir: runDir, projectFiles: projectFilesDir(o.outDir), ...suiteCard(saved, url), ...(size ? { viewport: viewportOf(size) } : {}), minutes: o.minutes, maxActions: o.maxActions, allowHosts: o.allowHosts, vars: o.vars, headed: o.headed, masker: mask, signInGuard: guard,
         ...(suiteNotes || as.notes ? { siteNotes: [suiteNotes, as.notes].filter(Boolean).join("\n\n") } : {}),
         ...(as.mayRemove?.length ? { mayRemove: as.mayRemove } : {}),
-        ...(site.owner ? { owner: site.owner } : {}), ...(site.ownedHost ? { ownedHost: true } : {}), ...(use ? { keepPopups: true } : {}),
+        ...(access.owner ? { owner: access.owner } : {}), ...(access.ownedHost ? { ownedHost: true } : {}), ...(use ? { keepPopups: true } : {}),
         ...(o.wallWaitMs !== undefined ? { wallWaitMs: o.wallWaitMs } : {}),
         ...(timed && !elsewhere ? { brain: aiBrain(timed, [...Object.keys(o.vars), ...(use ? use.resolver.names() : [])], { ...(saved.visitor ? { visitor: true } : {}), ...(o.measuredOnly ? { measuredOnly: true } : {}) }) } : {}),
         ...(o.measuredOnly ? { measuredOnly: true } : {}),
         ...(o.noReloadCheck ? { noReloadCheck: true } : {}),
         ...(elsewhere ? { noHeal: true } : {}), ...(o.identity ? { identity: o.identity } : {}),
         // On the account's own host (accountFor checked you may sign in there), a "send code" button may be pressed.
-        ...(use ? { secrets: use.resolver, accountHosts: accountHostsFor(o.outDir, url, o.ownerHost), ...(site.ownedHost ? {} : { notOwned: true }), codeSends: { host: new URL(url).host, ...(use.account.first === "sign-up" && isMine(o.outDir, new URL(url).host, o.ownerHost) ? { signUp: true } : {}) }, ...(use.account.signInPage ? { signInPath: use.account.signInPage } : {}) } : {}),
+        ...(use ? { secrets: use.resolver, accountHosts: accountHostsFor(o.outDir, url, o.ownerHost), ...(access.ownedHost ? {} : { notOwned: true }), codeSends: { host: new URL(url).host, ...(use.account.first === "sign-up" && isMine(o.outDir, new URL(url).host, o.ownerHost) ? { signUp: true } : {}) }, ...(use.account.signInPage ? { signInPath: use.account.signInPage } : {}) } : {}),
         ...(session ? { storageState: session, ...(use ? { writeBackTo: session } : {}) } : {}),
         ...(!use && sessionHint(o.outDir, url, o.signedOut) ? { signInHint: sessionHint(o.outDir, url, o.signedOut)! } : {}),
         ...(signInVideo ? { signInVideo } : {}),
@@ -2292,7 +2438,7 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
           ignoreAuth(o.outDir);
           const need: SessionNeed = {
             outDir: o.outDir, url, account: use.account, resolver: use.resolver, mask, guard, relogin: o.relogin ?? "auto", runsDir: join(o.outDir, "runs"),
-            store: defaultStore(o.outDir), ...(o.signUp ? { allowSignUp: true } : {}), ...(site.owner ? { owner: site.owner } : {}),
+            store: defaultStore(o.outDir), ...(o.signUp ? { allowSignUp: true } : {}), ...(access.owner ? { owner: access.owner } : {}),
             ...(o.ownerHost ? { ownerHost: o.ownerHost } : {}),
             allowHosts: o.allowHosts, headed: o.headed,
             ...(timed ? { brain: aiBrain(timed, use.resolver.names(), { signIn: true, signedIn: signedInCheckFor(use.account) }) } : {}),
@@ -2315,8 +2461,7 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
           // something was written there: kept
         }
         const why = mask(error.message);
-        say(`  ${c.red("×")} ${c.bold(safe(name))} ${c.dim("couldn't run:")} ${safe(redact(why), 500)}`);
-        entries.push({ name, host, file: t.file, couldNot: why, ms: Date.now() - t0 });
+        entries.push({ name, title, host, site, file: t.file, couldNot: redact(why), ms: Date.now() - t0 });
         return undefined;
       }
       live.stop();
@@ -2330,19 +2475,14 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
       else if (outcome.draft && mayWriteDraft({ onDisk: onDiskAt(t.file), goal: saved.goal, url: saved.url, noSave: process.env.CONTEXTMACHINES_NO_SAVE === "1", noCache: false })) writeSaved(t.file, { ...outcome.draft, url: saved.url, ...(saved.as ? { as: saved.as } : {}), ...(saved.identity ? { identity: saved.identity } : {}) }, mask);
       // Healed only when the AI found another way and the step passed: then the saved test was rewritten.
       const healed = result.steps.filter((s) => s.healed).length;
-      const weak = result.steps.filter((s) => s.verdict === "passed" && s.weak).length;
-      const how = totals?.asks ? tokens : saved.draft && !o.ai ? "a draft's first run needs an AI" : "replayed, no AI";
-      const changed = result.replanned && outcome.save ? "planned again under today's rules, saved test updated" : healed && outcome.save ? `${healed} healed, saved test updated` : saved.draft && outcome.save ? "draft passed, saved for replay" : "";
-      if (o.quiet) say(`  ${quietLine(name, result, shown(written.report), c)}`);
-      else say(testLine(name, result, [how, changed, weak ? `${weak} check${weak === 1 ? " proves" : "s prove"} little` : "", result.judged ? `${result.judged} step${result.judged === 1 ? "" : "s"} ${JUDGED_LABEL}` : "", result.verdict === "pass" && result.passKind === "reached" ? "reached the page only" : "", result.verdict === "pass" && result.passKind === "weak" ? "its checks measured little" : "", result.friction.length ? frictionCount(result.friction.length) : ""], c, about));
-      if (result.botWall) {
-        walled.add(new URL(url).host);
-        if (!o.quiet) say(`    ${c.dim(`${BLOCKED_BY_WALL} (${safe(result.botWall)}) · Context Machines doesn't get past bot checks`)}`);
-      }
-      if (result.replanned && !o.quiet) say(`    ${c.dim(safe(result.replanned, 400))}`);
+      // What it ran as, and what changed its saved test: on its line, dim ("healed" amber).
+      const how = totals?.asks ? "" : saved.draft && !o.ai ? "a draft's first run needs an AI" : "replayed";
+      const changed = result.replanned && outcome.save ? "planned again, saved test updated" : healed && outcome.save ? "healed" : saved.draft && outcome.save ? "draft passed, saved for replay" : "";
+      if (result.botWall) walled.add(new URL(url).host);
+      // Why it was planned again, and a check kept from a draft: notes its section says whole.
       const frozen = frozenCheckLine(saved, result);
-      if (frozen && !o.quiet) say(`    ${c.dim(safe(mask(frozen), 400))}`);
-      entries.push({ name, host, file: t.file, result, ms: result.ms, report: written.report, ...(saved.draft && !outcome.save ? { draft: true as const } : {}), ...((healed || result.replanned) && outcome.save ? { healed: healed || 1 } : {}) });
+      const notes = [result.replanned ? safe(result.replanned, 400) : "", frozen ? mask(frozen) : ""].filter(Boolean);
+      entries.push({ name, title, host, site, file: t.file, result, ms: result.ms, ai: tokens, report: written.report, tail: [how, ...about, changed].filter(Boolean), ...(notes.length ? { notes } : {}), ...(saved.draft && !outcome.save ? { draft: true as const } : {}), ...((healed || result.replanned) && outcome.save ? { healed: healed || 1 } : {}) });
       return result;
   };
   /**
@@ -2353,28 +2493,36 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
     const first = await runOne(t, as);
     if (!first || first.verdict === "pass" || noRetryWhy(first)) return first;
     const kept = entries.at(-1);
+    /** How each try ended, for the one line under the test that says it was tried again. */
+    const ends = [VERDICT_WORD[first.verdict]];
+    /** How long the tries took so far: the test's time on its line and its site's is all of them. */
+    let spent = kept?.ms ?? 0;
     for (let k = 2; k <= 1 + (o.retries ?? DEFAULT_RETRIES); k++) {
-      say(`    ${c.yellow("↻")} ${c.dim(`Try ${k - 1} ended ${first.verdict === "fail" ? "FAIL" : "NOT SURE"} and changed nothing on the site: trying again`)}`);
-      const at = entries.length;
+      const from = entries.length;
       const r = await runOne(t, as);
+      spent += entries.slice(from).reduce((ms, e) => ms + e.ms, 0);
       if (r?.verdict === "pass") {
+        // FLAKY: said on its line ("flaky: passed on try 2"), counted apart, never a pass you can lean on.
         if (kept) entries.splice(entries.indexOf(kept), 1);
-        Object.assign(entries.at(-1)!, { flaky: k });
-        say(`    ${c.yellow("FLAKY")} ${c.dim(`it failed, then passed on try ${k}: not a pass you can lean on`)}`);
+        Object.assign(entries.at(-1)!, { flaky: k, tries: spent });
         return r;
       }
+      ends.push(r ? VERDICT_WORD[r.verdict] : "couldn't run");
       // No pass: the first try's entry stands (a FAIL is never softened by a later NOT SURE).
-      entries.splice(at);
+      entries.splice(from);
       if (!r || noRetryWhy(r)) break;
     }
+    if (kept && ends.length > 1) Object.assign(kept, { retried: `tried ${ends.length} times (${ends.join(", ")}), nothing changed on the site`, tries: spent });
     return first;
   };
   try {
     for (const t of picked) {
+      at++;
       const before = t.saved?.before;
       const after = t.saved?.after;
       if (!t.saved || (!before && !after)) {
         await runTried(t);
+        showNew();
         continue;
       }
       // Its setup (like test fixtures): Before first, as its own run, replayed from the clicks the app saved for it.
@@ -2396,37 +2544,38 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
       const afterReqs = after ? requestsOfWords(after, tools) : undefined;
       if (before && beforeReqs) {
         const done = await runSetupRequests(testUrl, beforeReqs);
-        for (const r of done.outcomes) say(`  ${r.ok ? c.green("✓") : c.yellow("■")} ${c.dim(`${safe(name)} · setup request: ${safe(r.line, 200)}`)}`);
+        for (const r of done.outcomes) groupFor(new URL(testUrl).host).lines.push(`   ${r.ok ? c.green("✓") : c.yellow("■")} ${c.dim(`${safe(name)} · setup request: ${safe(r.line, 200)}`)}`);
         ok = done.ok;
         if (!ok) {
           const failed = done.outcomes.at(-1);
           const why = `${setupFailedWords(before)} The request ${failed?.why ?? failed?.line ?? "wasn't sent"}.`;
-          say("");
-          say(`  ${mark.blocked} ${c.bold(safe(name))} ${c.bold("BLOCKED")} ${c.dim(safe(why, 400))}`);
-          entries.push({ name, host: basename(dirname(t.file)), file: t.file, result: setupBlockedResult(t.saved.goal, testUrl, why), ms: 0 });
+          entries.push({ name, title: mask(t.saved.goal), host: basename(dirname(t.file)), site: new URL(testUrl).host, file: t.file, result: setupBlockedResult(t.saved.goal, testUrl, why), ms: 0 });
         }
       } else if (before) {
         const b = setupOf(before);
-        const r = b ? await runOne(b, { name: `${name} · setup` }) : undefined;
+        const r = b ? await runOne(b, { name: `${name} · setup`, title: `${mask(t.saved.goal)} · setup` }) : undefined;
         ok = r?.verdict === "pass";
         if (!ok) {
           const why = b ? setupFailedWords(before) : `TEST_SETUP_FAILED: its setup ("${before.slice(0, 160)}") has no saved steps yet, so this test wasn't run. Run the test once in the app (contextmachines ui): its setup's steps are saved beside it, then this replays them.`;
-          const result = setupBlockedResult(t.saved.goal, onOrigin(t.saved.url, o.origin), why);
-          say("");
-          say(`  ${mark.blocked} ${c.bold(safe(name))} ${c.bold("BLOCKED")} ${c.dim(safe(why, 400))}`);
-          entries.push({ name, host: basename(dirname(t.file)), file: t.file, result, ms: 0 });
+          const result = setupBlockedResult(t.saved.goal, testUrl, why);
+          entries.push({ name, title: mask(t.saved.goal), host: basename(dirname(t.file)), site: new URL(testUrl).host, file: t.file, result, ms: 0 });
         }
       }
       if (ok) await runTried(t, before ? { notes: setupDoneWords(before) } : {});
       // Its clean-up runs once its setup passed (something was made), whatever the test's result.
       if (after && ok && afterReqs) {
         const done = await runSetupRequests(testUrl, afterReqs);
-        for (const r of done.outcomes) say(`  ${r.ok ? c.green("✓") : c.yellow("!")} ${c.dim(`${safe(name)} · clean-up request: ${safe(r.line, 200)}${r.ok ? "" : ` (${safe(r.why ?? "", 300)})`}`)}`);
+        showNew();
+        for (const r of done.outcomes) groupFor(new URL(testUrl).host).lines.push(`   ${r.ok ? c.green("✓") : c.yellow("!")} ${c.dim(`${safe(name)} · clean-up request: ${safe(r.line, 200)}${r.ok ? "" : ` (${safe(r.why ?? "", 300)})`}`)}`);
       } else if (after && ok) {
         const a = setupOf(after);
-        if (a) await runOne(a, { name: `${name} · clean-up`, mayRemove: setupNames(`${before ?? ""} ${after}`) });
-        else say(`  ${c.yellow("!")} ${c.dim(`${safe(name)}: its clean-up ("${safe(after.slice(0, 120))}") has no saved steps yet, so it wasn't run: run the test once in the app first`)}`);
+        if (a) await runOne(a, { name: `${name} · clean-up`, title: `${mask(t.saved.goal)} · clean-up`, mayRemove: setupNames(`${before ?? ""} ${after}`) });
+        else {
+          showNew();
+          groupFor(new URL(testUrl).host).lines.push(`   ${c.yellow("!")} ${c.dim(`${safe(name)}: its clean-up ("${safe(after.slice(0, 120))}") has no saved steps yet, so it wasn't run: run the test once in the app first`)}`);
+        }
       }
+      showNew();
     }
   } finally {
     process.off("SIGINT", interrupted);
@@ -2457,24 +2606,36 @@ export async function runSuite(o: SuiteOptions): Promise<number> {
   if (o.junit) writeJunit(o.junit, ran, ms);
   const stuck = entries.reduce((n, e) => n + (e.result?.friction.length ?? 0), 0);
   const totals = aiTotals(noted);
+  flush();
+  const tree = entries.map(treeOf);
+  // What didn't pass, whole, each in its section; then the summary rows; then a row for each that didn't pass.
+  if (!o.quiet) for (const line of sectionLines(tree, c, width, { shown, ...(links ? { links } : {}) })) say(line);
+  const replayed = entries.filter((e) => e.result?.replay && !e.healed && !e.draft).length;
+  const replayWords = [replayed ? `${replayed} replayed` : "", counts.healed ? `${counts.healed} healed` : "", entries.filter((e) => e.draft).length ? `${entries.filter((e) => e.draft).length} still a draft` : ""].filter(Boolean).join(" · ");
+  const rows: [string, string | undefined][] = [
+    ["Tests", testsWords({ ...tallyOf(tree), ...(off.length ? { off: off.length } : {}), ...(counts.flaky ? { flaky: counts.flaky } : {}) }, c)],
+    ["Checks", checksWords(entries.flatMap((e) => (e.result ? [e.result] : [])))],
+    ["AI", aiRowWords(totals, o.ai, replayed > 0)],
+    ["Replay", replayWords || undefined],
+    ["Duration", seconds(ms)],
+    ["Turned off", off.length ? c.dim(`${offCount(off.length)} (${off.slice(0, 3).map((t) => safe(basename(t.file, ".json"))).join(", ")}${off.length > 3 ? ", …" : ""})`) : undefined],
+    ["JUnit", o.junit ? shown(o.junit) : undefined],
+  ];
   say("");
-  say(`  ${c.bold("Tests")}  ${suiteSummary(counts)} ${c.dim(`· ${seconds(ms)}${totals?.asks ? ` · ${totals.tokens ? `${tokenCount(totals.tokens)} tokens` : `${totals.asks} AI asks`}` : " · no AI"}`)}`);
-  if (o.junit) say(`  ${c.dim("JUnit")}  ${shown(o.junit)}`);
+  for (const [label, value] of rows) if (value) for (const line of row(label, value, c, width)) say(line);
   if (o.notify) {
     // Results to a team channel: sent once, at the end; a failure to send is said and changes no result or exit.
     const report = { project: o.identity ?? basename(process.cwd()), what: o.lastFailed ? "Saved tests (last failed)" : "Saved tests", tests: notifyTests(entries), ...(off.length ? { off: off.length } : {}) };
     if (shouldNotify(report, o.notify.when)) {
       const sent = await sendNotify(o.notify.url, report, o.fetch ? { fetch: o.fetch } : {});
-      say(sent.ok ? `  ${c.dim("Sent")}  ${c.dim(`results to ${safe(sent.host)}`)}` : `  ${c.yellow("!")} ${safe(sent.words)}`);
-    } else say(`  ${c.dim("Sent")}  ${c.dim(`nothing to ${safe(hookHost(o.notify.url))}: every test passed (--notify-all posts passes too)`)}`);
+      for (const line of row("Sent", sent.ok ? c.dim(`results to ${safe(sent.host)}`) : `${c.yellow("!")} ${safe(sent.words)}`, c, width)) say(line);
+    } else for (const line of row("Sent", c.dim(`nothing to ${safe(hookHost(o.notify.url))}: every test passed (--notify-all posts passes too)`), c, width)) say(line);
   }
-  if (notRun) say(`  ${c.yellow("!")} ${notRun} test${notRun === 1 ? "" : "s"} not run: ${WALL_NOT_RUN}`);
-  if (off.length) say(`  ${c.dim("–")} ${c.dim(`${offCount(off.length)} not run: turned off (${off.slice(0, 3).map((t) => safe(basename(t.file, ".json"))).join(", ")}${off.length > 3 ? ", …" : ""})`)}`);
-  if (stuck) say(`  ${c.dim(`${frictionCount(stuck)} → ${reportsWord(entries.filter((e) => e.result?.friction.length).length)}`)}`);
+  if (o.verbose) for (const line of suiteVerboseLines(entries, { c, width, links })) say(line);
+  if (o.verbose && stuck) for (const line of row("Stuck", c.dim(`${frictionCount(stuck)} → ${reportsWord(entries.filter((e) => e.result?.friction.length).length)}`), c, width)) say(line);
   // A heal rewrote the saved file: unless it is committed, a fresh checkout (CI) heals it again on every run.
-  if (counts.healed) say(`  ${c.yellow("!")} ${counts.healed === 1 ? "A healed test was" : `${counts.healed} healed tests were`} rewritten in ${shown(o.testsDir)}: commit ${counts.healed === 1 ? "it" : "them"}, or ${counts.healed === 1 ? "it heals" : "they heal"} again on every fresh checkout.`);
-  // Then only what didn't pass, each in its box: what was expected, what it saw, where, and what to do.
-  if (!o.quiet) for (const line of failureBoxes(entries, c, out.isTTY ? width : LOG_WIDTH, Boolean(o.json))) say(line);
+  if (counts.healed) for (const line of row("Healed", `${c.yellow("!")} ${counts.healed === 1 ? "A healed test was" : `${counts.healed} healed tests were`} rewritten in ${shown(o.testsDir)}: commit ${counts.healed === 1 ? "it" : "them"}, or ${counts.healed === 1 ? "it heals" : "they heal"} again on every fresh checkout.`, c, width)) say(line);
+  for (const line of notPassedRows(tree, c, width)) say(line);
   say("");
   const firstBad = entries.find((e) => e.result && e.result.verdict !== "pass" && e.report);
   if (firstBad?.report) await openReport(firstBad.report, o.open === true, out);

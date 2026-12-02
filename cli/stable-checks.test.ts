@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { Browser, Page } from "playwright";
 import { cssWordsShown, verify } from "../packages/scanner/src/tester/check.ts";
+import { wordsSource } from "../packages/scanner/src/tester/fold.ts";
 import { padEntered, padEnteredNote, padOnPage } from "../packages/scanner/src/tester/intent.ts";
 import { launch } from "../packages/scanner/src/tester/record.ts";
 import { checkWasPressedName, placeValueChecks } from "../packages/scanner/src/tester/run.ts";
@@ -90,7 +91,7 @@ describe("text_visible on words drawn by CSS content", () => {
   </style><main><div class="${shown}" style="padding:8px"></div><div class="gone" style="display:none"></div></main>`;
   it("holds when a rendered element draws the words", async () => {
     await page.setContent(PAGE("a"));
-    assert.equal(await page.evaluate(cssWordsShown, "Confirm"), true);
+    assert.equal(await page.evaluate(cssWordsShown, wordsSource("Confirm")), true);
     assert.equal((await verify(page, { kind: "text_visible", text: "Confirm" }, 0)).ok, true);
   });
   it("trap: words only in the style sheet's source, or on an element not drawn, never hold", async () => {

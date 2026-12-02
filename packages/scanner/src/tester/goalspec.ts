@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { withoutDescribed, withoutReported } from "./claimwords.ts";
-import { goalAsks } from "./intent.ts";
+import { asksItemMade, goalAsks, withoutAskedItem } from "./intent.ts";
 import { changesRecord, saysKeep } from "./keep-words.ts";
 import { ITEM_NOUN, type GoalCard, type GoalOutcome } from "./goalspec-types.ts";
 import { reportedClauses } from "./reported.ts";
@@ -293,7 +293,7 @@ export function effectFloor(goal: string): GoalCard["effect"] {
   // A keep said in the goal's own words: a save word the page is only said to say ("the docs say it saves your
   // settings") is the page's; "still there", "still shows" and "come back" are the goal's ask, wherever they stand.
   const keeps = saysKeep(withoutReported(goal)) || STILL_KEPT.test(goal);
-  if (goalAsks(verbs).changes || keeps || changesRecord(verbs) || SWITCHED.test(verbs)) return "write";
+  if (goalAsks(verbs).changes || asksItemMade(goal) || keeps || changesRecord(verbs) || SWITCHED.test(verbs)) return "write";
   return "look";
 }
 /** A goal's ask that something lasts, said as a state ("is still there", "still shows", "comes back"). */
@@ -322,7 +322,7 @@ function verbsOf(goal: string): string {
   // What the page is said to say or show ("says you can apply online", "shows Croatia joined in 2013") is the page's
   // words, not the goal's, to the next instruction (claimwords.ts); a noun's describing participle ("the film marked
   // as") is a description. Quotes go first, so a quoted "and" never ends a reported span.
-  return withoutDescribed(withoutReported(goal.replace(QUOTED, " x ")))
+  return withoutAskedItem(withoutDescribed(withoutReported(goal.replace(QUOTED, " x "))), goal)
     .replace(NOT_A_CHANGE, " ")
     .replace(NAME_USE, (_m, det: string) => `${det}x `)
     .replace(NOUN_USE, (m, det: string, _w: string, at: number, all: string) => (CONTROL_NAME.test(det) && CONTROL_NOUN.test(all.slice(at + m.length)) ? m : `${det}x`))
@@ -370,7 +370,7 @@ export const GOAL_CARD_SYSTEM = `You read a software test's goal into a goal car
 - place: the page the goal opens that the outcome must be on (the book's page, the product's page, the person's page), when the goal names one.
 - A goal that only asks to get somewhere gets one reach outcome naming where.
 - actions are only what the goal does to the page (open, press, type, choose); reading, finding or checking what shows is not an action, so a goal that only checks has no actions. A quoted button, link or page the goal presses or opens is an action, never an outcome.
-- effect is look when the goal only opens, reads or checks, even when it names a thing like an order, a book or an edit link.
+- effect is look when the goal only opens, reads or checks, even when it names a thing like an order, a book or an edit link. A goal that asks to be given, shown or found something to read or watch ("give me the latest post", "show me a new video") only looks.
 - target is the words to find, without the goal's lead words ("check", "make sure", "it says"), and said once: when the words to show are the target, leave value empty.
 - A quantifier inside what the page is said to say ('it says that every…', 'lists the rule that each…') is part of the words to find: kind text, target the whole reported words, the quantifier in its field.
 - every/all/each/no/only: target is the words each item must show ("every order is Paid" → "Paid"; "no task is overdue" → "overdue"; "only pears is listed" → "pears"), never the goal's whole clause.

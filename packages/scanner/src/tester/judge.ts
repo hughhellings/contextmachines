@@ -332,7 +332,12 @@ export function checkedIsTyped(checked: readonly string[], typed: readonly strin
  * "Collected: 296.75" or "Collected: 1,296"; "296" is in "Collected: 296."). Case as it is. Pure.
  */
 export function quotedWhole(text: string, quote: string): boolean {
-  if (!quote) return false;
+  return quotedWholeAt(text, quote) >= 0;
+}
+
+/** Where quotedWhole finds the quote first, or -1. Pure. */
+export function quotedWholeAt(text: string, quote: string): number {
+  if (!quote) return -1;
   const word = /[\p{L}\p{N}]/u;
   const digit = /\p{N}/u;
   const [head, tail] = [quote[0]!, quote[quote.length - 1]!];
@@ -344,9 +349,9 @@ export function quotedWhole(text: string, quote: string): boolean {
     // A number's own separators: "1,296" and "2.96" are one number, never "296" or "2".
     if (digit.test(head) && /[.,]/.test(before) && digit.test(text[at - 2] ?? "")) continue;
     if (digit.test(tail) && /[.,]/.test(after) && digit.test(text[at + quote.length + 1] ?? "")) continue;
-    return true;
+    return at;
   }
-  return false;
+  return -1;
 }
 
 /**

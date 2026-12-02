@@ -156,6 +156,8 @@ const P = {
   counted: rx(`exactly (\\S+) ${ROLE} named ${Q} (?:is|are) visible(, and nothing else in their list)?`),
   element: rx(`an? ${ROLE}(?: named ${Q})? is (visible|in view(?: \\(inside the window\\))?)`),
   field: rx(`the ${ROLE}(?: ${QL})? holds ${Q}`),
+  // check.ts expected() of an option chosen (chosenAnyRole): the role guessed, read on any choice control.
+  chosen: rx(`${QL} is selected, as an? ${ROLE} or any control showing it chosen`),
   stateNamed: rx(`the ${ROLE} ${QL} is (.+)`),
   stateCount: rx(`at least (\\S+) ${ROLE} showing (?:is|are) (.+)`),
   stateEvery: rx(`every ${ROLE} showing is (.+)`),
@@ -260,6 +262,7 @@ function parseRaw(raw: string): Check | undefined {
     const state = STATE_OF.get(squash(m[2]!));
     return state ? { kind: "element_state", role: m[1]!.toLowerCase(), name: "", state } : undefined;
   }
+  if ((m = P.chosen.exec(words))) return { kind: "element_state", role: m[2]!.toLowerCase(), name: m[1]!, state: "selected" };
   if ((m = P.stateNamed.exec(words))) {
     const state = STATE_OF.get(squash(m[3]!));
     return state ? { kind: "element_state", role: m[1]!.toLowerCase(), name: m[2]!, state } : undefined;

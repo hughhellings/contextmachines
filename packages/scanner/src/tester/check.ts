@@ -11,7 +11,7 @@ import { countByOwnText, ITEM_ROLES, itemFacts, nativeOptionShown, wordsIn, type
 import type { Check } from "./types.ts";
 import { downloadHolds, downloadsOf } from "./widgets.ts";
 import { itemsHold, type ItemsArg } from "./items.ts";
-import { fold, foldLower, matchFor, nameQuery, textHas, wholeNameQuery, wordsSource, type TextMatch } from "./fold.ts";
+import { didYouMean, fold, foldLower, leadingWordsQuery, nameQuery, nearMiss, textHas, wholeNameQuery, wordsSource } from "./fold.ts";
 
 export const CHECK_WAIT_MS = 5000;
 
@@ -39,6 +39,16 @@ export function nearestLine(text: string, want: string): string | undefined {
   return best.line.length > 100 ? `${best.line.slice(0, 99)}…` : best.line;
 }
 
+/**
+ * A text check whose words aren't on the page, though a run of its words a letter off is (fold.ts nearMiss).
+ * Words the goal itself gives may be a typo of what the page says: NOT SURE, asking which was meant, never a
+ * guess either way. Words only the check gives (the planner's) simply aren't there: a FAIL that says what is. Pure.
+ */
+export function nearMissed(want: string, near: string, goal = ""): { ok: false; found: string; unsure?: true; near?: true } {
+  if (textHas(goal, want)) return { ok: false, unsure: true, near: true, found: `the page says "${near}", close to "${want}" as the goal writes it: ${didYouMean(near)}` };
+  return { ok: false, found: `"${want}" isn't on the page; it says "${near}", close to it` };
+}
+
 /** The check in words: what a reader expects. */
 export function expected(check: Check): string {
   switch (check.kind) {
@@ -50,6 +60,8 @@ export function expected(check: Check): string {
       if (check.count) return `exactly ${check.count} ${check.count === 1 ? check.role : roles(check.role)} named "${check.name}" ${check.count === 1 ? "is" : "are"} visible${check.only ? ", and nothing else in their list" : ""}`;
       return `a ${check.role}${check.name ? ` named "${check.name}"` : ""} is ${check.inView ? "in view (inside the window)" : "visible"}`;
     case "element_state":
+      // Which option is chosen: the guessed role kept (the check reads back the same), never claimed as how it is drawn.
+      if (chosenAnyRole(check)) return `"${check.name}" is ${STATE_WORDS.selected}, as ${/^[aeiou]/.test(check.role) ? "an" : "a"} ${check.role} or any control showing it chosen`;
       return check.name ? `the ${check.role} "${check.name}" is ${STATE_WORDS[check.state] ?? check.state}` : check.count ? `at least ${check.count} ${check.count === 1 ? check.role : roles(check.role)} showing ${check.count === 1 ? "is" : "are"} ${STATE_WORDS[check.state] ?? check.state}` : `every ${check.role} showing is ${STATE_WORDS[check.state] ?? check.state}`;
     case "field_value":
       return `the ${check.role}${check.name ? ` "${check.name}"` : ""} holds "${check.value}"`;
@@ -100,6 +112,8 @@ export interface Verified {
   unsure?: true;
   /** The named field is gone after the page switched language, and another of its role shows (fieldVanished): unsure, and a second opinion may look. */
   vanished?: true;
+  /** The goal's own words are a letter off what the page says (nearMissed): unsure, said as a likely typo. */
+  near?: true;
 }
 
 /** The page's main video now: the largest one showing, in the page itself. */
@@ -273,6 +287,29 @@ async function shownFrames(page: Page): Promise<Frame[]> {
 }
 
 /**
+ * Runs in the page: whether one drawn element's own words hold these words whole (fold.ts wordsSource's pattern,
+ * made outside). The page's text runs side-by-side controls together ("Say hello" beside "Delete account" reads
+ * "Say helloDelete account"), where whole words would miss them; an element read alone starts and ends at its own
+ * edges. Never what a field or editable box holds (the test may have typed it), nor an element holding one (a
+ * wrapper's words hold what was typed inside it), a script or a list's options. Self-contained.
+ */
+export function wordsInOne(arg: { source: string; flags: string }): boolean {
+  // fold.ts fold, carried here: this runs in the page.
+  const fold = (t: string) => t.replace(/[\u00B2\u00B3\u00B9\u2070-\u209F]/g, " ").replace(/\p{Co}/gu, " ").normalize("NFKC").replace(/[\u2018\u2019\u201A\u201B\u2032\u02BC]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
+  const re = new RegExp(arg.source, arg.flags);
+  /** Where the test may have typed. */
+  const TYPED = "textarea,[contenteditable]:not([contenteditable=false])";
+  for (const el of Array.from(document.body?.querySelectorAll("*") ?? [])) {
+    if (el.closest(`script,style,template,noscript,select,${TYPED}`) || el.querySelector(TYPED)) continue;
+    // The words anywhere inside it first (cheap), then as it is drawn.
+    if (!re.test(fold(el.textContent ?? ""))) continue;
+    if (!(el as HTMLElement).getClientRects().length || getComputedStyle(el).visibility === "hidden") continue;
+    if (re.test(fold((el as HTMLElement).innerText ?? ""))) return true;
+  }
+  return false;
+}
+
+/**
  * Runs in the page: whether an element on screen (wholly inside the viewport, shown, not hidden from assistive
  * tech, not a form field's value) has these exact words as all of its own words, case and spaces aside.
  * Its tag, or "" when none. Self-contained. Whole words only: a sentence that holds the name never counts.
@@ -426,16 +463,12 @@ export function nameStartsOnScreen(name: string): string {
  * string as its content: the words sitting in a style sheet's source (always in the DOM) never count,
  * nor content on an element not drawn. Self-contained.
  */
-export function cssWordsShown(arg: string | { text: string; how: "anywhere" | "words" | "case"; source?: string; flags?: string }): boolean {
-  const { text, how, source, flags } = typeof arg === "string" ? { text: arg, how: "anywhere" as const, source: undefined, flags: undefined } : arg;
-  // fold.ts fold and textHas, carried here: this runs in the page.
+export function cssWordsShown(arg: { source: string; flags: string }): boolean {
+  // fold.ts fold, carried here: this runs in the page.
   const fold = (t: string) => t.replace(/[\u00B2\u00B3\u00B9\u2070-\u209F]/g, " ").replace(/\p{Co}/gu, " ").normalize("NFKC").replace(/[\u2018\u2019\u201A\u201B\u2032\u02BC]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
-  const want = fold(text);
-  if (!want) return false;
-  // Whole words by fold.ts wordsSource's pattern, made outside and carried in; without it, whole words by letter or digit edges.
-  const edge = /[\p{L}\p{N}]/u;
-  const re = how === "anywhere" ? undefined : source ? new RegExp(source, flags ?? "iu") : new RegExp(`${edge.test(want[0] ?? "") ? "(?<![\\p{L}\\p{N}])" : ""}${want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")}${edge.test(want.at(-1) ?? "") ? "(?![\\p{L}\\p{N}])" : ""}`, how === "case" ? "u" : "iu");
-  const has = (t: string) => (re ? re.test(fold(t)) : fold(t).toLowerCase().includes(want.toLowerCase()));
+  // Whole words by fold.ts wordsSource's pattern, made outside and carried in.
+  const re = new RegExp(arg.source, arg.flags);
+  const has = (t: string) => re.test(fold(t));
   const pseudo = (el: Element, which: "::before" | "::after") => {
     const st = getComputedStyle(el, which);
     if (st.display === "none" || st.visibility === "hidden") return "";
@@ -468,7 +501,8 @@ export const MAX_READ = 200;
 /**
  * Runs in the page on elements of a role: what each one's state is now, read from the DOM, and whether it
  * is `state`. A native checkbox or radio by its `checked` (a part-ticked one is neither), else aria-checked;
- * an <option> by `selected`, else aria-selected; aria-pressed; <details>/<summary> open, else aria-expanded;
+ * selected by an <option>'s `selected`, else aria-selected, else the ticked state, else aria-pressed (an
+ * option chosen in a tab list, a radio group or a toggle-button switch alike); aria-pressed; <details>/<summary> open, else aria-expanded;
  * disabled by the browser's own :disabled (a disabled fieldset's too) or aria-disabled on it or a box around it.
  * An element that says nothing of that state is never in it, nor out of it. `shown`: a person can see it,
  * a label of it, or the list it is chosen in. With `beside`, only the elements with no name of their own
@@ -494,8 +528,11 @@ export function statesOf(els: Element[], a: { state: string; beside?: string }):
       return { ok: now === (state === "checked" ? "true" : "false"), now: said, shown };
     }
     if (state === "selected") {
-      const now = el instanceof HTMLOptionElement ? String(el.selected) : aria("aria-selected");
-      return { ok: now === "true", now: now === "true" ? "selected" : now === "false" ? "not selected" : "says nothing of being selected", shown };
+      // Chosen by whichever state the control carries: an <option>'s selected, else aria-selected (a tab, an
+      // option), else a radio's, checkbox's or switch's ticked state, else a toggle button's aria-pressed.
+      const ticked = input ? (input.indeterminate ? "mixed" : String(input.checked)) : aria("aria-checked");
+      const now = el instanceof HTMLOptionElement ? String(el.selected) : (aria("aria-selected") ?? ticked ?? aria("aria-pressed"));
+      return { ok: now === "true", now: now === "true" ? "selected" : now === "false" ? "not selected" : now === "mixed" ? "part selected" : "says nothing of being selected", shown };
     }
     if (state === "pressed") {
       const now = aria("aria-pressed");
@@ -689,11 +726,11 @@ export type Dropdown = { label: string; values: string[]; options: string[] };
 /**
  * Runs in the page (with FACE_KIT): every selection control showing: a <select>, a combobox, a listbox no
  * combobox or select owns. A site search box is not one, nor a native <select> a custom one hides (drawn
- * under 4 pixels), nor a list inside the box of a combobox. With `text`, also whether those words show on the
- * page outside every dropdown's box and lists (a value only a dropdown shows is a dropdown's). Uses faceOf,
- * faceValue, labelOf.
+ * under 4 pixels), nor a list inside the box of a combobox. With `words` (fold.ts wordsSource's pattern, made
+ * outside), also whether those words show whole on the page outside every dropdown's box and lists (a value
+ * only a dropdown shows is a dropdown's). Uses faceOf, faceValue, labelOf.
  */
-export function dropdownsShown(_els: Element[], a: { text?: string }): { list: Dropdown[]; outside: boolean } {
+export function dropdownsShown(_els: Element[], a: { words?: { source: string; flags: string } }): { list: Dropdown[]; outside: boolean } {
   const fold = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, " ").trim();
   const all = Array.from(document.querySelectorAll("select,[role=combobox],[role=listbox],button[aria-haspopup=listbox],button[aria-haspopup=menu][aria-expanded],button[aria-haspopup=true][aria-expanded]"));
   const idsOf = (e: Element) => `${e.getAttribute("aria-controls") ?? ""} ${e.getAttribute("aria-owns") ?? ""}`.split(/\s+/).filter(Boolean);
@@ -734,8 +771,7 @@ export function dropdownsShown(_els: Element[], a: { text?: string }): { list: D
     return { label: labelOf(el), values: [...new Set(values.filter(Boolean))], options: [...new Set(options)] };
   });
   let outside = true;
-  if (a.text) {
-    const want = fold(a.text).toLowerCase();
+  if (a.words) {
     const faces = kept.map((e) => faceOf(e));
     const words: string[] = [];
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -744,15 +780,15 @@ export function dropdownsShown(_els: Element[], a: { text?: string }): { list: D
       if (!p || p.closest("script,style,template,noscript,select,option,[role=option],[role=listbox],[aria-live],[role=log],[role=status],[hidden],[aria-hidden=true]") || faces.some((f) => f.contains(n))) continue;
       words.push(n.textContent ?? "");
     }
-    outside = fold(words.join(" ")).toLowerCase().includes(want);
+    outside = new RegExp(a.words.source, a.words.flags).test(fold(words.join(" ")));
   }
   return { list, outside };
 }
 
-/** Every selection control showing on the page (dropdownsShown), and whether `text` shows outside them all. */
+/** Every selection control showing on the page (dropdownsShown), and whether `text` shows outside them all, as whole words. */
 export async function dropdownsOn(page: Page, text?: string): Promise<{ list: Dropdown[]; outside: boolean }> {
   try {
-    return await page.locator("html").evaluateAll(withFace(dropdownsShown), { ...(text ? { text } : {}) });
+    return await page.locator("html").evaluateAll(withFace(dropdownsShown), { ...(text ? { words: wordsSource(fold(text)) } : {}) });
   } catch {
     return { list: [], outside: true };
   }
@@ -789,7 +825,7 @@ async function valueOnlyOnSeveral(page: Page, check: Check, opts: VerifyOpts = {
   const on = await dropdownsOn(page, check.kind === "text_visible" ? value : undefined);
   if (on.list.length < 2) return undefined;
   const want = norm(value);
-  const held = !want || on.list.some((d) => [...d.values, ...d.options].some((v) => check.kind === "text_visible" ? norm(v).includes(want) : norm(v) === want));
+  const held = !want || on.list.some((d) => [...d.values, ...d.options].some((v) => check.kind === "text_visible" ? textHas(v, value) : norm(v) === want));
   if (!held) return undefined;
   if (check.kind === "text_visible" && on.outside) return undefined;
   // What a native select offers (an option shown, not one chosen): only when a dropdown the step's words name was
@@ -956,17 +992,180 @@ async function byContext<T, A>(loc: ReturnType<Page["getByRole"]>, name: string,
 const byContextNote = (label: string, how: string) => `resolved by context: the ${label} was found by ${how}`;
 
 /**
+ * The roles of the controls that show an option as the chosen one: a tab (aria-selected), a toggle button
+ * (aria-pressed), a radio, checkbox or switch (ticked), an option (selected), a menu item of a radio or
+ * checkbox menu. A segmented control or billing switch is drawn as any of them.
+ */
+export const CHOSEN_ROLES = ["tab", "button", "radio", "checkbox", "switch", "option", "menuitemradio", "menuitemcheckbox"] as const;
+
+/**
+ * Whether an element_state check is about which option is chosen ("Yearly is selected"), so the role it
+ * names is only how the planner guessed the option is drawn: selected, by name, on a role of CHOSEN_ROLES.
+ * A dropdown's chosen value (combobox, listbox) keeps its own reading. Pure.
+ */
+export function chosenAnyRole(check: Extract<Check, { kind: "element_state" }>): boolean {
+  return check.state === "selected" && Boolean(check.name) && (CHOSEN_ROLES as readonly string[]).includes(check.role);
+}
+
+/** An option's label is a few words: its name and at most these more ("Yearly Save 53%", "Yearly, 2 months free"). A longer run is a sentence, never an option drawn alike. */
+export const OPTION_EXTRA_WORDS = 3;
+
+/** How many boxes up from a control its set of options may sit when no group role holds them (a toggle pair's row; a radio's label, then its row). */
+export const OPTION_SET_HOPS = 2;
+
+/**
+ * Runs in the page on controls named as an option: whether each sits in a set of options to choose between. A
+ * radio group, tab list, toolbar, group, menu, list box, fieldset or select around it, else a box at most `hops`
+ * up, holds another control a person could choose instead. A lone "Yearly report" toggle or filter tick box is in
+ * no set. Self-contained.
+ */
+export function inOptionSet(els: Element[], a: { hops: number }): boolean[] {
+  const CONTROL = "button,input[type=radio],input[type=checkbox],input[type=button],input[type=submit],option,[role=button],[role=tab],[role=radio],[role=checkbox],[role=switch],[role=option],[role=menuitemradio],[role=menuitemcheckbox]";
+  const SET = "[role=radiogroup],[role=tablist],[role=toolbar],[role=group],[role=listbox],[role=menu],[role=menubar],fieldset,select,datalist";
+  const drawn = (e: Element) => e instanceof HTMLOptionElement || (e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden");
+  const another = (box: Element, el: Element) => Array.from(box.querySelectorAll(CONTROL)).some((c) => c !== el && !c.contains(el) && !el.contains(c) && drawn(c));
+  return els.map((el) => {
+    const set = el.closest(SET);
+    if (set && another(set, el)) return true;
+    let box = el.parentElement;
+    for (let k = 0; box && k < a.hops; k++, box = box.parentElement) if (another(box, el)) return true;
+    return false;
+  });
+}
+
+/**
+ * Runs in the page on every control named as an option: the first element drawn whose own words begin with the
+ * name as whole words (`source`, fold.ts leadingWordsQuery) in at most `maxWords` words, though it is none of
+ * those controls, inside one, around one, nor a label of one: a link, a plain box or a button with no chosen
+ * state of its own, drawn as the option ("Yearly" as a link beside a pressed "Yearly" filter). Null when none is.
+ * Never a field, a list's options or a script. Self-contained.
+ */
+export function lookalikeOf(els: Element[], a: { source: string; flags: string; first: string; maxWords: number }): string | null {
+  const fold = (t: string) => t.replace(/\s+/g, " ").trim();
+  const re = new RegExp(a.source, a.flags);
+  // A control's own words: itself, its <label>s, and what its aria-labelledby names.
+  const own: Element[] = [...els];
+  for (const el of els) {
+    if (el instanceof HTMLInputElement && el.labels) own.push(...Array.from(el.labels));
+    for (const id of (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean)) {
+      const l = document.getElementById(id);
+      if (l) own.push(l);
+    }
+  }
+  const ours = (e: Element) => own.some((o) => o === e || o.contains(e) || e.contains(o));
+  for (const e of Array.from(document.body?.querySelectorAll("*") ?? [])) {
+    if (e instanceof HTMLInputElement || e.closest("script,style,template,noscript,select,datalist,textarea,[contenteditable]:not([contenteditable=false])")) continue;
+    // The name's first word anywhere inside it first (cheap), then its words as drawn.
+    if (!fold(e.textContent ?? "").toLowerCase().includes(a.first) || ours(e)) continue;
+    if (!e.getClientRects().length || getComputedStyle(e).visibility === "hidden") continue;
+    const words = fold((e as HTMLElement).innerText ?? "");
+    if (words && words.split(" ").length <= a.maxWords && re.test(words)) return words;
+  }
+  return null;
+}
+
+/**
+ * Whether the option `name` is the chosen one ("Yearly is selected"), measured on every role of CHOSEN_ROLES
+ * together, whatever role the planner guessed: the controls showing whose names are the name or begin with it
+ * as whole words ("Yearly" and "Yearly Save 53%", never "Pay yearly"), each read by its own chosen state
+ * (statesOf "selected"). Every one must show it chosen: one not chosen, or only styled as chosen, is a FAIL, so
+ * a pressed "Yearly" filter never passes beside the billing switch's unpressed "Yearly Save 53%". A chosen one
+ * is still NOT SURE when another control holding the name's words says it isn't chosen ("Billed yearly", not
+ * pressed), when an element drawn named alike has no chosen state (lookalikeOf: a link, a plain box), or
+ * when a chosen one stands alone, in no set of options (inOptionSet: a "Yearly report" toggle). Undefined when no
+ * control of those roles is named that way; NOT SURE past MAX_READ or when the page can't be read.
+ */
+export async function optionChosen(page: Page, name: string, guessed?: string): Promise<{ ok: boolean; found: string; unsure?: true } | undefined> {
+  type Seen = { ok: boolean; now: string; role: string; inSet: boolean };
+  const query = leadingWordsQuery(name);
+  const unread = { ok: false, unsure: true as const, found: `the controls named "${name}" couldn't be read` };
+  const anywhere = wordsSource(fold(name));
+  const seen: Seen[] = [];
+  let lookalike: string | null = null;
+  // A control holding the name's words elsewhere in its name that says it isn't chosen ("Billed yearly", not pressed).
+  let offAlike = false;
+  const tooMany = (n: number, role: string) => ({ ok: false, unsure: true as const, found: `the page has ${n} elements of the role ${role} named "${name}", too many to read each one (at most ${MAX_READ})` });
+  for (const f of [page.mainFrame(), ...(await shownFrames(page))]) {
+    const named = CHOSEN_ROLES.map((role) => ({ role, loc: f.getByRole(role, { name: query, includeHidden: true }) }));
+    for (const { role, loc } of named) {
+      const n = await loc.count().catch(() => -1);
+      if (n < 0) return unread;
+      if (n > MAX_READ) return tooMany(n, role);
+      if (!n) continue;
+      const nows = await loc.evaluateAll(statesOf, { state: "selected" }).catch(() => undefined);
+      const sets = await loc.evaluateAll(inOptionSet, { hops: OPTION_SET_HOPS }).catch(() => undefined);
+      if (!nows || !sets || sets.length !== nows.length) return unread;
+      nows.forEach((x, k) => x.shown && seen.push({ ok: x.ok, now: x.now, role, inSet: sets[k]! }));
+    }
+    for (const role of CHOSEN_ROLES) {
+      const loc = f.getByRole(role, { name: new RegExp(anywhere.source, anywhere.flags), includeHidden: true });
+      const n = await loc.count().catch(() => -1);
+      if (n < 0) return unread;
+      if (n > MAX_READ) return tooMany(n, role);
+      if (!n) continue;
+      const nows = await loc.evaluateAll(statesOf, { state: "selected" }).catch(() => undefined);
+      if (!nows) return unread;
+      offAlike ||= nows.some((x) => x.shown && (x.now === "not selected" || x.now === "part selected"));
+    }
+    const all = named.map((x) => x.loc).reduce((a, b) => a.or(b));
+    const first = foldLower(name).split(/[^\p{L}\p{N}]+/u).find(Boolean) ?? "";
+    const alike = await all.evaluateAll(lookalikeOf, { source: query.source, flags: query.flags, first, maxWords: fold(name).split(" ").length + OPTION_EXTRA_WORDS }).catch(() => undefined);
+    if (alike === undefined) return unread;
+    lookalike ??= alike;
+  }
+  if (!seen.length) return undefined;
+  const roleNames = [...new Set(seen.map((x) => x.role))].join(" and ");
+  // "a button", "an option": the roles as a reader says them.
+  const drawn = `${/^[aeiou]/.test(roleNames) ? "an" : "a"} ${roleNames}`;
+  const as = guessed && roleNames !== guessed ? `, not ${/^[aeiou]/.test(guessed) ? "an" : "a"} ${guessed},` : "";
+  const off = seen.filter((x) => !x.ok);
+  if (off.length === 1 && seen.length === 1) return { ok: false, found: `"${name}" is drawn as ${drawn}${as} and it ${off[0]!.now.startsWith("says") ? off[0]!.now : `is ${off[0]!.now}`}` };
+  if (off.length) return { ok: false, found: `${off.length} of the ${seen.length} controls named "${name}" (${roleNames}) aren't ${STATE_WORDS.selected} (${[...new Set(off.map((x) => x.now))].join(", ")}), so which one is the option asked about can't be told` };
+  if (offAlike) return { ok: false, unsure: true, found: `"${name}" shows ${STATE_WORDS.selected} as ${drawn}, but another control whose name holds "${name}" says it isn't ${STATE_WORDS.selected} (an option named alike), so which one is the option asked about can't be told` };
+  if (lookalike) return { ok: false, unsure: true, found: `"${name}" shows ${STATE_WORDS.selected} as ${drawn}, but "${lookalike}" is on the page too with no chosen state of its own (a link or plain text drawn as an option), so which one is the option asked about can't be told` };
+  if (seen.some((x) => !x.inSet)) return { ok: false, unsure: true, found: `"${name}" shows ${STATE_WORDS.selected} as ${drawn}, but stands alone, in no set of options to choose between, so it may be another control named alike (a filter, a report)` };
+  return { ok: true, found: as ? `resolved by its own state: "${name}" is drawn as ${drawn}${as} and shows it ${STATE_WORDS.selected}` : "" };
+}
+
+/**
  * An element_state check, measured: the elements of the role with that name (exact names first), or
  * with none of their own the words written beside them; with no name, every one of the role showing.
  * At least one must show, and every one showing must be in the state. A combobox or listbox "selected"
- * holds when one shows the name as its chosen value.
+ * holds when one shows the name as its chosen value. Which option is chosen (chosenAnyRole) is measured by
+ * optionChosen alone, never by the role's looser readings ("Pay yearly", the words beside a control). A named
+ * checkbox or switch, checked or unchecked, is read on both roles (TICK_TWINS).
  */
 async function stateHolds(page: Page, check: Extract<Check, { kind: "element_state" }>): Promise<{ ok: boolean; found: string; unsure?: true }> {
-  const role = check.role as Parameters<Page["getByRole"]>[0];
   const label = check.name ? `${check.role} "${check.name}"` : `${check.role}`;
+  // Which option is chosen ("Yearly is selected"): on every role together, by leading-words names only (optionChosen).
+  if (chosenAnyRole(check)) return (await optionChosen(page, check.name, check.role)) ?? { ok: false, found: `nothing named "${check.name}" shows as a ${CHOSEN_ROLES.join(", ")}` };
   if (check.state === "selected" && (check.role === "combobox" || check.role === "listbox") && check.name) {
     if (await valueShownIs(page, check.role, check.name)) return { ok: true, found: "" };
   }
+  const none = { ok: false, found: `there's no ${label} showing on the page` };
+  // Ticked or not, a named checkbox and a switch are one kind of control (<input type=checkbox role=switch>): the
+  // other role is read too. Named as both, which one is meant can't be told; drawn only as the other, its state decides.
+  const twin = check.name && (check.state === "checked" || check.state === "unchecked") ? TICK_TWINS[check.role] : undefined;
+  const own = await stateOfRole(page, check, check.role);
+  if (!twin) return own ?? none;
+  const other = await stateOfRole(page, check, twin);
+  if (own && other) return { ok: false, unsure: true, found: `"${check.name}" is drawn as a ${check.role} and as a ${twin} too, so which one is meant can't be told` };
+  if (!other) return own ?? none;
+  if (!other.ok) return other;
+  return { ok: true, found: `resolved by its own state: "${check.name}" is drawn as a ${twin}, not a ${check.role}, and shows it ${STATE_WORDS[check.state] ?? check.state}${other.found ? ` (${other.found})` : ""}` };
+}
+
+/** Checked or unchecked, a checkbox and a switch are the same kind of control: a tick that is on or off. */
+const TICK_TWINS: Record<string, string> = { checkbox: "switch", switch: "checkbox" };
+
+/**
+ * stateHolds on one role: the elements of the role with the check's name (exact names first), or with none of
+ * their own the words written beside them; with no name, every one of the role showing. Nothing of the role
+ * showing: undefined.
+ */
+async function stateOfRole(page: Page, check: Extract<Check, { kind: "element_state" }>, roleName: string): Promise<{ ok: boolean; found: string; unsure?: true } | undefined> {
+  const role = roleName as Parameters<Page["getByRole"]>[0];
+  const label = check.name ? `${roleName} "${check.name}"` : `${roleName}`;
   type Now = { ok: boolean; now: string; shown: boolean };
   // Every element is read, never the first few: past MAX_READ, the check can't be honest (NOT SURE).
   let tooMany = 0;
@@ -992,22 +1191,22 @@ async function stateHolds(page: Page, check: Extract<Check, { kind: "element_sta
         how = nows.length ? c.how : "";
       }
     } else nows = (await read(f.getByRole(role, { includeHidden: true })).catch(() => [])).filter((n) => n.shown);
-    if (tooMany) return { ok: false, unsure: true, found: `the page has ${tooMany} elements of the role ${check.role}, too many to read each one (at most ${MAX_READ})` };
+    if (tooMany) return { ok: false, unsure: true, found: `the page has ${tooMany} elements of the role ${roleName}, too many to read each one (at most ${MAX_READ})` };
     if (!nows.length) continue;
     const off = nows.filter((n) => !n.ok);
     // A count asked with no name ("both"): at least that many showing are in the state; fewer is a FAIL.
     if (check.count && !check.name) {
       const on = nows.length - off.length;
       if (on >= check.count) return { ok: true, found: "" };
-      return { ok: false, found: `${on} of the ${nows.length} ${roles(check.role)} showing ${on === 1 ? "is" : "are"} ${STATE_WORDS[check.state] ?? check.state}, and ${check.count} must be` };
+      return { ok: false, found: `${on} of the ${nows.length} ${roles(roleName)} showing ${on === 1 ? "is" : "are"} ${STATE_WORDS[check.state] ?? check.state}, and ${check.count} must be` };
     }
     if (!off.length) return { ok: true, found: how ? byContextNote(label, how) : "" };
     // More than one control found by the words around it, some in the state and some not: which one the name means can't be told.
-    if (how && nows.length > 1 && off.length < nows.length) return { ok: false, unsure: true, found: `${nows.length} ${roles(check.role)} were found by ${how} for "${check.name}", and only some are ${STATE_WORDS[check.state] ?? check.state}: which one is meant can't be told` };
+    if (how && nows.length > 1 && off.length < nows.length) return { ok: false, unsure: true, found: `${nows.length} ${roles(roleName)} were found by ${how} for "${check.name}", and only some are ${STATE_WORDS[check.state] ?? check.state}: which one is meant can't be told` };
     if (nows.length === 1) return { ok: false, found: `the ${label}${how ? ` (${byContextNote(label, how).replace(/^resolved by context: the .*? was /, "")})` : ""} is ${off[0]!.now}` };
-    return { ok: false, found: `${off.length} of the ${nows.length} ${check.name ? `${roles(check.role)} named "${check.name}"` : `${roles(check.role)} showing`} aren't ${STATE_WORDS[check.state] ?? check.state} (${[...new Set(off.map((n) => n.now))].join(", ")})` };
+    return { ok: false, found: `${off.length} of the ${nows.length} ${check.name ? `${roles(roleName)} named "${check.name}"` : `${roles(roleName)} showing`} aren't ${STATE_WORDS[check.state] ?? check.state} (${[...new Set(off.map((n) => n.now))].join(", ")})` };
   }
-  return { ok: false, found: `there's no ${label} showing on the page` };
+  return undefined;
 }
 
 /**
@@ -1223,6 +1422,8 @@ export type VerifyOpts = {
   offers?: { named?: (value: string) => Promise<boolean> };
   /** The page's language and address when the run's steps began: a field named before a language switch may be named otherwise after it. */
   since?: { lang: string; url: string };
+  /** The test's goal: a text check of its own words that the page writes a letter off is NOT SURE, never FAIL (nearMissed). */
+  goal?: string;
 };
 
 /** A language tag ("en", "pt-BR", "zh_hans"). */
@@ -1301,7 +1502,7 @@ async function fieldVanished(page: Page, check: Extract<Check, { kind: "field_va
   return { ok: false, unsure: true, vanished: true, found: `${r.found}; the page switched language since the steps began (${switched}), and it shows another ${check.role}${named ? ` (${named})` : ""}, so the label may only be translated` };
 }
 
-async function once(page: Page, check: Check, opts: VerifyOpts = {}): Promise<{ ok: boolean; found: string; unsure?: true; vanished?: true }> {
+async function once(page: Page, check: Check, opts: VerifyOpts = {}): Promise<{ ok: boolean; found: string; unsure?: true; vanished?: true; near?: true }> {
   switch (check.kind) {
     case "video_playing":
     case "video_paused": {
@@ -1348,10 +1549,9 @@ async function once(page: Page, check: Check, opts: VerifyOpts = {}): Promise<{ 
     }
     case "text_visible": {
       // A goal that brings the words into view: they must show inside the window now (measured.ts).
+      // Only as whole words, case aside (fold.ts textHas): "MIT" never in "Submit", "Theo River" never in "Theo Rivers".
+      const whole = wordsSource(fold(check.text));
       if (check.inView) {
-        // A short or all-capital text, here too, only as whole words (fold.ts matchFor).
-        const inHow: TextMatch = matchFor(check.text);
-        const whole = inHow === "anywhere" ? {} : wordsSource(fold(check.text), inHow);
         if (await page.evaluate(textInView, { text: check.text, ...whole }).catch(() => false)) return { ok: true, found: "" };
         // Words inside a web component (an open shadow root) show in the window too; a step that scrolls
         // or reads (checkMayScroll) brings its best match into view first, as a person would.
@@ -1364,22 +1564,25 @@ async function once(page: Page, check: Check, opts: VerifyOpts = {}): Promise<{ 
       // The page's own words: what anyone typed into it (a comment box, an editor) doesn't count, or
       // a test could make its check hold by typing the words itself.
       // Shadow roots' words count too (a web component's list, a design system's toast).
-      // A short or all-capital text is found only as whole words ("MIT" never in "Submit"): fold.ts matchFor.
-      const how: TextMatch = matchFor(check.text);
       const text = await page.evaluate(deepText).catch(() => "");
-      if (textHas(text, check.text, how)) return { ok: true, found: "" };
+      if (textHas(text, check.text)) return { ok: true, found: "" };
       // What a person sees includes an embedded frame on screen (a provider's checkout or 3-D Secure challenge).
       for (const f of await shownFrames(page)) {
         const inner = await f.evaluate(deepText).catch(() => "");
-        if (textHas(inner, check.text, how)) return { ok: true, found: "" };
+        if (textHas(inner, check.text)) return { ok: true, found: "" };
       }
+      // Side-by-side controls run together in the page's text: an element read alone (wordsInOne).
+      for (const f of [page.mainFrame(), ...(await shownFrames(page))]) if (await f.evaluate(wordsInOne, whole).catch(() => false)) return { ok: true, found: "" };
       // Words a page draws with CSS content (::before/::after on an empty div) are on screen though no DOM text holds them.
-      if (await page.evaluate(cssWordsShown, { text: check.text, how, ...(how === "anywhere" ? {} : wordsSource(fold(check.text), how)) }).catch(() => false)) return { ok: true, found: "" };
+      if (await page.evaluate(cssWordsShown, whole).catch(() => false)) return { ok: true, found: "" };
       // A browser alert this step's own action raised said them: shown, though never page text.
       const box = boxSaid(opts.boxes, check.text, opts.typed);
       if (box) return { ok: true, found: box };
       const all = text.replace(/\s+/g, " ").trim();
       if (!all) return { ok: false, found: "the page shows no text" };
+      // Words a letter off the page's (a typo): said, and never a pass.
+      const off = nearMiss(text, check.text);
+      if (off) return nearMissed(check.text, off, opts.goal);
       // A short page is said whole; a long one not by its opening words (menus, boilerplate): that the words aren't there, and its nearest line, if any.
       if (all.length <= 160) return { ok: false, found: `"${check.text}" isn't on the page, which shows only "${all}"` };
       const near = nearestLine(text, check.text);
@@ -1560,7 +1763,7 @@ async function countShown(page: Page, check: { role: string; name: string; count
 /** The check, tried until it holds or `waitMs` has gone. */
 export async function verify(page: Page, check: Check, waitMs = CHECK_WAIT_MS, opts: VerifyOpts = {}): Promise<Verified> {
   const until = Date.now() + waitMs;
-  let last: { ok: boolean; found: string; unsure?: true; vanished?: true } = { ok: false, found: "" };
+  let last: { ok: boolean; found: string; unsure?: true; vanished?: true; near?: true } = { ok: false, found: "" };
   do {
     last = await once(page, check, opts).catch((error: unknown) => ({ ok: false, found: `it couldn't be measured: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` }));
     if (last.ok || Date.now() >= until) break;
@@ -1571,5 +1774,5 @@ export async function verify(page: Page, check: Check, waitMs = CHECK_WAIT_MS, o
     const several = await valueOnlyOnSeveral(page, check, opts).catch(() => undefined);
     if (several) last = { ok: false, unsure: true, found: several };
   }
-  return { ok: last.ok, expected: expected(check), found: last.found, ...(!last.ok && last.unsure ? { unsure: true as const } : {}), ...(!last.ok && last.unsure && last.vanished ? { vanished: true as const } : {}) };
+  return { ok: last.ok, expected: expected(check), found: last.found, ...(!last.ok && last.unsure ? { unsure: true as const } : {}), ...(!last.ok && last.unsure && last.vanished ? { vanished: true as const } : {}), ...(!last.ok && last.unsure && last.near ? { near: true as const } : {}) };
 }

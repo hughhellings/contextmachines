@@ -12,6 +12,7 @@ import type { AiTotals, AskTiming } from "./ai.ts";
 import type { FromCode } from "./code-map.ts";
 import { screenName as siteScreenName, screenNames } from "../packages/understanding/src/learn/screen-names.ts";
 import { banner, duration, fit, linked, padTo, safe, timeOfDay, tokenCount, visibleWidth, wrapItems, wrapTo, type Colors, type Links } from "./term.ts";
+import { blockPageWords } from "../packages/scanner/src/tester/botwall.ts";
 
 /** Where the open-source project lives: linked from everything it writes. */
 export const HOME = "https://github.com/hughhellings/contextmachines";
@@ -694,7 +695,7 @@ export function looksLikeErrorPage(screen: { title?: string | null; headings: re
  * as single-page apps on static hosts do, still reaches its other screens), or every screen it saw
  * is a server's error page.
  */
-export function deadStart(start: URL, seen: { status?: number; visited: number; screens: readonly { title?: string | null; headings: readonly string[] }[]; saves: number; landed?: string; asksSignIn?: boolean; title?: string }): string | undefined {
+export function deadStart(start: URL, seen: { status?: number; visited: number; screens: readonly { title?: string | null; headings: readonly string[] }[]; saves: number; landed?: string; asksSignIn?: boolean; title?: string; blockPage?: boolean }): string | undefined {
   const { status } = seen;
   // Where a redirect took it, when that isn't where it was sent: the address that answered.
   const at = `${publicUrl(start)}${seen.landed && seen.landed !== start.pathname ? ` (sent on to ${redact(seen.landed)})` : ""}`;
@@ -707,6 +708,8 @@ export function deadStart(start: URL, seen: { status?: number; visited: number; 
     // browser to a sign-in page) says a sign-in is what's missing.
     const signIn = seen.asksSignIn || (seen.landed !== undefined && seen.landed !== start.pathname && SIGN_IN_PAGE.test(seen.landed));
     if (signIn) return `${at} answered ${statusWords(status)}: it needs a sign-in. Try --login.`;
+    // A block page (a few words, nothing of a site, nothing about signing in): the site refused the test browser. Never "a sign-in".
+    if (seen.blockPage) return blockPageWords(start.host, status);
     return `${at} answered ${statusWords(status)}: it may need a sign-in (try --login), or the site turns away automated browsers.${titled(seen.title)}`;
   }
   if (errorStatus) return `${at} answered ${statusWords(status)}: nothing to learn there.`;
@@ -1282,8 +1285,8 @@ const escHtml = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&"
 
 declare const __CONTEXTMACHINES_VERSION__: string | undefined;
 let versionRead: string | undefined;
-/** This release's version for the footer, as --version says it: stamped in by the build, else package.json beside this file, read once. */
-function pageVersion(): string {
+/** This release's version, as --version says it, for a page's footer and a run's first line: stamped in by the build, else package.json beside this file, read once. */
+export function pageVersion(): string {
   if (versionRead) return versionRead;
   try {
     versionRead = typeof __CONTEXTMACHINES_VERSION__ === "string" ? __CONTEXTMACHINES_VERSION__ : (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;

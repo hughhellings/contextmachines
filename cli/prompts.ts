@@ -28,6 +28,8 @@ export interface PromptInput {
   resume(): unknown;
   pause(): unknown;
   setRawMode?(on: boolean): unknown;
+  /** Puts read input back, for the next reader: what was typed during the intro reaches the first question. */
+  unshift?(chunk: Buffer | string): unknown;
   isTTY?: boolean;
 }
 export interface PromptOutput {
@@ -178,15 +180,24 @@ export interface TextOptions {
   check?: (value: string) => string | undefined | Promise<string | undefined>;
   /** Shown while check runs. */
   working?: string;
+  /**
+   * Offered under the field, each on its own row: while nothing is typed, ↑/↓ picks one and Enter takes it (the
+   * first to begin with). Typing writes your own instead.
+   */
+  suggestions?: readonly string[];
 }
 
-/** A typed answer, checked before it's taken. */
+/** A typed answer, checked before it's taken; or, with suggestions and nothing typed, the one picked. */
 export async function text(io: Io, question: string, o: TextOptions = {}): Promise<string> {
   const { c } = io;
   let typed = o.initial ?? "";
   let at = typed.length;
   let problem = "";
   let checking = false;
+  const offered = o.suggestions ?? [];
+  let pick = 0;
+  // The arrow says which Enter takes, and only while nothing is typed: with no colour, nothing else would.
+  const offers = () => offered.map((s, i) => (!typed && i === pick ? `${c.bold("›")} ${oneRow(s, room(io) - 2)}` : `  ${c.dim(oneRow(s, room(io) - 2))}`));
   const caret = (ch: string) => `\x1b[7m${ch}\x1b[27m`;
   const field = () => {
     if (!typed && o.placeholder) return `${caret(o.placeholder[0]!)}${c.dim(o.placeholder.slice(1))}`;
@@ -200,10 +211,15 @@ export async function text(io: Io, question: string, o: TextOptions = {}): Promi
   const value = await live(
     io,
     question,
-    () => [field(), ...(checking ? [c.dim(o.working ?? "Checking…")] : problem ? wrapTo(problem, room(io)) : o.hint ? wrapTo(o.hint, room(io)).map(c.dim) : [])],
+    () => [field(), ...offers(), ...(checking ? [c.dim(o.working ?? "Checking…")] : problem ? wrapTo(problem, room(io)) : o.hint ? wrapTo(o.hint, room(io)).map(c.dim) : [])],
     (key) => {
+      if (offered.length && !typed && (key.name === "up" || key.name === "down")) {
+        pick = (pick + offered.length + (key.name === "up" ? -1 : 1)) % offered.length;
+        problem = "";
+        return undefined;
+      }
       if (enter(key)) {
-        const v = typed.trim();
+        const v = typed.trim() || (offered[pick] ?? "");
         if (!o.check) return v || undefined;
         checking = true;
         problem = "";
@@ -277,9 +293,11 @@ export interface MultiOptions {
   max?: number;
   /** What Enter does, for the hint: "run". */
   enterWord?: string;
+  /** Enter with none picked is an answer too: none. */
+  none?: boolean;
 }
 
-/** Any of a list: ↑/↓ to move, Space to pick, Enter to go on. At least one must be picked. */
+/** Any of a list: ↑/↓ to move, Space to pick, Enter to go on. At least one must be picked, unless `none` says otherwise. */
 export async function multiselect<T>(io: Io, question: string, options: readonly Option<T>[], o: MultiOptions = {}): Promise<Option<T>[]> {
   const { c } = io;
   const ticked = new Set((o.ticked ?? []).filter((i) => i >= 0 && i < options.length));
@@ -303,7 +321,7 @@ export async function multiselect<T>(io: Io, question: string, options: readonly
         else ticked.add(at);
       }
       if (!enter(key)) return undefined;
-      if (!ticked.size) {
+      if (!ticked.size && !o.none) {
         problem = "Pick at least one with Space, or press Esc to stop.";
         return undefined;
       }

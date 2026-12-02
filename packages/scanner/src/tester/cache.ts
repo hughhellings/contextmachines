@@ -12,7 +12,7 @@ import { viewportName, type ViewportName } from "./viewport.ts";
 import { CARD_RULES_VERSION, goalCardFrom } from "./goalspec.ts";
 import type { GoalCard } from "./goalspec-types.ts";
 import { loosenedSteps } from "./viewguard.ts";
-import { ACTION_TYPES, BARE_CHECKS, CHECK_KINDS, ELEMENT_STATES, FIELD_ROLES, type ElementState, holdMs, modifiersFrom, TEXT_FORMATS, type CachedAction, type Check, type PlannedStep, type StepLabel, type Target } from "./types.ts";
+import { ACTION_TYPES, ANSWER_PART_KINDS, BARE_CHECKS, CHECK_KINDS, ELEMENT_STATES, FIELD_ROLES, type ElementState, holdMs, modifiersFrom, TEXT_FORMATS, type AnswerBox, type AnswerPart, type Period, type CachedAction, type Check, type PlannedStep, type StepLabel, type Target } from "./types.ts";
 
 /** The newest matching rules this code replays by (act.ts says what they are). */
 export const KNOWN_RULES = 2;
@@ -115,6 +115,67 @@ export interface SavedTest {
   checksHash?: string;
   /** A person saved a check that checks less than before (typed "weaker", or --accept-weaker): every report says so. */
   loosened?: true;
+  /** A question's answer as it was proven when saved (answer.ts): a replay checks every quote again, never shows it unchecked. */
+  answer?: SavedAnswer;
+  /**
+   * The goal as the person typed it, each wording read into this plain line (goalline.ts), newest first: a re-typed
+   * goal with one of these exact words (typedWords) finds this test with no AI. Dropped when the goal is reworded (it
+   * no longer says what runs).
+   */
+  typed?: string[];
+  /** The line rules its line was read under (goalline.ts LINE_RULES_VERSION): only with `typed`. */
+  lineRules?: number;
+}
+
+/** A saved question's answer (answer.ts). Masked. */
+export interface SavedAnswer {
+  kind: "fact" | "howto";
+  text: string;
+  quotes: { text: string; url: string }[];
+  subject: string[];
+  /** fact: the page's own name of the item the answer is in. */
+  item?: string;
+  /** fact: the AI's item as the page draws it: a replay proves the parts in that box again. */
+  box?: AnswerBox;
+  /** fact: what the text was written from: a replay proves each one again and writes the text again. */
+  parts?: AnswerPart[];
+  /** fact: the switch pressed for the parts read after it: a replay presses it again. */
+  pressed?: { name: string; period: Period };
+  /** The first reading's billing period. */
+  period?: Period;
+  at: string;
+}
+
+/** The most quotes, and parts, a saved answer keeps: a first reading's and a second reading's. */
+const SAVED_ANSWER_MAX = 8;
+/** The longest field of a saved part, in characters. */
+const SAVED_PART_CHARS = 200;
+const isPeriod = (v: unknown): v is Period => v === "month" || v === "year";
+const shortText = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= SAVED_PART_CHARS;
+/** An element's tag name, as a saved box keeps it. */
+const TAG = /^[A-Z][A-Z0-9-]{0,40}$/;
+
+/** A saved answer's part, as read or written: only a well formed one. */
+function savedPartFrom(raw: unknown): AnswerPart | undefined {
+  if (!isObj(raw) || !shortText(raw.value) || !shortText(raw.quote) || !ANSWER_PART_KINDS.includes(raw.kind as AnswerPart["kind"])) return undefined;
+  for (const k of ["per", "label", "pressed", "saving", "find"] as const) if (raw[k] !== undefined && !shortText(raw[k])) return undefined;
+  if ((raw.rate !== undefined && !isPeriod(raw.rate)) || (raw.billing !== undefined && !isPeriod(raw.billing)) || (raw.bound !== undefined && raw.bound !== "from" && raw.bound !== "up to")) return undefined;
+  const { value, kind, quote, find, rate, billing, per, bound, label, pressed, saving } = raw as unknown as AnswerPart;
+  return { value, kind, quote, ...(find ? { find } : {}), ...(rate ? { rate } : {}), ...(billing ? { billing } : {}), ...(per ? { per } : {}), ...(bound ? { bound } : {}), ...(label ? { label } : {}), ...(pressed ? { pressed } : {}), ...(saving ? { saving } : {}) };
+}
+
+/** A saved answer, as read or written: only a well formed one. A FACT answer without the parts it was written from reads as none. */
+export function savedAnswerFrom(raw: unknown): SavedAnswer | undefined {
+  if (!isObj(raw) || (raw.kind !== "fact" && raw.kind !== "howto") || typeof raw.text !== "string" || !raw.text || raw.text.length > 600) return undefined;
+  if (!Array.isArray(raw.quotes) || !raw.quotes.length || raw.quotes.length > SAVED_ANSWER_MAX) return undefined;
+  const quotes = raw.quotes.map((q) => (isObj(q) && typeof q.text === "string" && q.text.length >= 1 && q.text.length <= 200 && typeof q.url === "string" ? { text: q.text, url: q.url } : undefined));
+  if (quotes.some((q) => !q)) return undefined;
+  const parts = Array.isArray(raw.parts) && raw.parts.length <= SAVED_ANSWER_MAX ? raw.parts.map(savedPartFrom) : [];
+  if (raw.kind === "fact" && (!parts.length || parts.some((p) => !p))) return undefined;
+  const subject = Array.isArray(raw.subject) ? raw.subject.filter((w): w is string => typeof w === "string" && w.length > 0 && w.length <= 60).slice(0, 12) : [];
+  const pressed = isObj(raw.pressed) && shortText(raw.pressed.name) && isPeriod(raw.pressed.period) ? { name: raw.pressed.name, period: raw.pressed.period } : undefined;
+  const box = isObj(raw.box) && shortText(raw.box.name) && typeof raw.box.tag === "string" && TAG.test(raw.box.tag) ? { name: raw.box.name, tag: raw.box.tag } : undefined;
+  return { kind: raw.kind, text: raw.text, quotes: quotes as SavedAnswer["quotes"], subject, ...(raw.kind === "fact" && shortText(raw.item) ? { item: raw.item } : {}), ...(raw.kind === "fact" && box ? { box } : {}), ...(raw.kind === "fact" ? { parts: parts as AnswerPart[] } : {}), ...(raw.kind === "fact" && pressed ? { pressed } : {}), ...(isPeriod(raw.period) ? { period: raw.period } : {}), at: typeof raw.at === "string" ? raw.at : "" };
 }
 
 /** A check with its keys in order, so the same check always gives the same text. */
@@ -298,13 +359,14 @@ export function checkFrom(v: unknown): Check | undefined {
 /**
  * A check as a saved file holds it: checkFrom, plus the fields only a run's own plan or a person's edit sets
  * (never the planner's text), so a replay measures what was saved: an every_item's subject (`about`), the
- * goal's list (`scope`), `named` and `soft`, and element_visible's `only`. A subject or list that is there but
+ * goal's list (`scope`), `named` and `soft`, element_visible's `only`, and a question's `mended` check. A subject or list that is there but
  * empty or longer than 200 characters makes it not a check (never dropped, which would read less). Pure.
  */
 export function savedCheckFrom(v: unknown): Check | undefined {
   const c = checkFrom(v);
   if (!c || !isObj(v)) return c;
   if (c.kind === "element_visible" && v.only === true) return { ...c, only: true };
+  if ((c.kind === "text_visible" || c.kind === "url_contains") && v.mended === true) return { ...c, mended: true };
   if (c.kind !== "every_item") return c;
   const words = (k: "about" | "scope"): string | undefined | false => {
     if (v[k] === undefined) return undefined;
@@ -353,7 +415,7 @@ function actionFrom(v: unknown): CachedAction | undefined {
   const held = mods?.length ? { mods } : {};
   switch (v.type) {
     case "click":
-      return target && mods ? { type: "click", target, ...held } : undefined;
+      return target && mods ? { type: "click", target, ...held, ...(v.stop === true ? { stop: true as const, ...(v.sends === true ? { sends: true as const } : {}) } : {}) } : undefined;
     case "hover":
       return target ? { type: v.type, target } : undefined;
     case "long_press":
@@ -459,7 +521,45 @@ export function readSaved(path: string): SavedTest {
     if (s.actions && !s.actions.length) throw new Error(`${path}: step ${i + 1} does nothing and checks nothing`);
   }
   const id = testIdFrom(data.id);
-  return { version: 1, ...(id ? { id } : {}), ...(typeof data.rules === "number" ? { rules: data.rules } : {}), ...(Number.isInteger(data.planRules) && (data.planRules as number) >= 1 ? { planRules: data.planRules as number } : {}), goal: data.goal, url: data.url, steps, savedAt: typeof data.savedAt === "string" ? data.savedAt : "", ...(draft ? { draft: true as const } : {}), ...(draft && Number.isInteger(data.pendingFrom) && (data.pendingFrom as number) >= 0 && (data.pendingFrom as number) <= steps.length ? { pendingFrom: data.pendingFrom as number } : {}), ...(data.visitor === true ? { visitor: true as const } : {}), ...(typeof data.as === "string" && /^[a-z0-9_-]{1,32}$/.test(data.as) ? { as: data.as } : {}), ...(typeof data.identity === "string" && IDENTITY.test(data.identity) ? { identity: data.identity } : {}), ...(typeof data.notes === "string" && /^[0-9a-f]{64}$/.test(data.notes) ? { notes: data.notes } : {}), ...setupFields(data), ...(data.disabled === true ? { disabled: true as const } : {}), ...savedViewport(data.viewport), ...savedCard(data), ...personFields(data) };
+  return { version: 1, ...(id ? { id } : {}), ...(typeof data.rules === "number" ? { rules: data.rules } : {}), ...(Number.isInteger(data.planRules) && (data.planRules as number) >= 1 ? { planRules: data.planRules as number } : {}), goal: data.goal, url: data.url, steps, savedAt: typeof data.savedAt === "string" ? data.savedAt : "", ...(draft ? { draft: true as const } : {}), ...(draft && Number.isInteger(data.pendingFrom) && (data.pendingFrom as number) >= 0 && (data.pendingFrom as number) <= steps.length ? { pendingFrom: data.pendingFrom as number } : {}), ...(data.visitor === true ? { visitor: true as const } : {}), ...(typeof data.as === "string" && /^[a-z0-9_-]{1,32}$/.test(data.as) ? { as: data.as } : {}), ...(typeof data.identity === "string" && IDENTITY.test(data.identity) ? { identity: data.identity } : {}), ...(typeof data.notes === "string" && /^[0-9a-f]{64}$/.test(data.notes) ? { notes: data.notes } : {}), ...setupFields(data), ...(data.disabled === true ? { disabled: true as const } : {}), ...savedViewport(data.viewport), ...savedCard(data), ...personFields(data), ...(savedAnswerFrom(data.answer) ? { answer: savedAnswerFrom(data.answer)! } : {}), ...typedFields(data) };
+}
+
+/** The longest typed goal kept, and the most wordings kept for one test (SavedTest.typed). */
+export const TYPED_MAX_CHARS = 2000;
+export const TYPED_WORDINGS_MAX = 5;
+
+/** A typed goal's words as they are saved and looked up: one space between words, cut to TYPED_MAX_CHARS. Pure. */
+export const typedWords = (typed: string): string => typed.replace(/\s+/g, " ").trim().slice(0, TYPED_MAX_CHARS);
+
+/**
+ * A saved test's typed wordings and line rules, as read or written: each a typed goal that isn't its goal, once,
+ * the first TYPED_WORDINGS_MAX, with a rules number.
+ */
+function typedFields(o: { goal?: unknown; typed?: unknown; lineRules?: unknown }): Pick<SavedTest, "typed" | "lineRules"> {
+  const words = (Array.isArray(o.typed) ? o.typed : []).flatMap((t) => (typeof t === "string" && typedWords(t) && typedWords(t) !== o.goal ? [typedWords(t)] : []));
+  const typed = [...new Set(words)].slice(0, TYPED_WORDINGS_MAX);
+  if (!typed.length || !Number.isInteger(o.lineRules) || (o.lineRules as number) < 1) return {};
+  return { typed, lineRules: o.lineRules as number };
+}
+
+/**
+ * The saved test on this host (its app's folder, or its host's) made from these exact typed words, spaces aside
+ * (typedWords, SavedTest.typed), or undefined. The first in the folder's steady order when there are more.
+ */
+export function savedByTyped(testsDir: string, typed: string, url: string, identity?: string): SavedTest | undefined {
+  const folder = folderFor(url, identity);
+  for (const f of listSaved(testsDir)) {
+    if (basename(dirname(f)) !== folder) continue;
+    try {
+      const text = readFileSync(f, "utf8");
+      if (!text.includes('"typed"')) continue;
+      const saved = readSaved(f);
+      if (saved.typed?.includes(typedWords(typed)) && atHome(saved, url, identity)) return saved;
+    } catch {
+      // a file that can't be read is no test
+    }
+  }
+  return undefined;
 }
 
 /** A saved goal card, as read or written: only a valid card for the test's own goal, with its rules number. */
@@ -604,11 +704,16 @@ export function writeSaved(path: string, test: Omit<SavedTest, "version" | "save
   const setup = test.before !== undefined || test.after !== undefined ? setupFields(test) : setupFields({ before: fileField(path, "before"), after: fileField(path, "after") });
   // Its goal card likewise: given, or the file's own when that was for this same goal.
   const card = test.goalCard !== undefined ? savedCard(test, CARD_RULES_VERSION) : savedCard({ goal: test.goal, goalCard: fileField(path, "goalCard"), goalCardRules: fileField(path, "goalCardRules") });
+  // Its typed wordings likewise: the given ones first, then the file's own when that was for this same goal under the
+  // same line rules (a reworded goal drops them), so two wordings read into one line both find it.
+  const lineRules = test.lineRules ?? fileField(path, "lineRules");
+  const ownTyped = fileField(path, "goal") === test.goal && fileField(path, "lineRules") === lineRules ? fileField(path, "typed") : undefined;
+  const typed = typedFields({ goal: test.goal, typed: [...(test.typed ?? []), ...(Array.isArray(ownTyped) ? ownTyped : [])], lineRules });
   // Its id (idFor): the file's own only when it holds this same test, never taken over by a different test.
   const id = idFor(path, test);
   // "goalSaved": the goal it was saved under, beside its Goal line, never read into a test. A Goal line
   // reworded in the file by hand is then found even when the file kept no card (testid.ts goalBeforeEdit).
-  const saved: SavedTest & { goalSaved: string } = { version: 1, id, ...(test.rules ? { rules: test.rules } : {}), ...(test.planRules ? { planRules: test.planRules } : {}), goal: test.goal, goalSaved: test.goal, url: withoutSecrets(test.url), ...(test.draft ? { draft: true as const } : {}), ...(test.draft && Number.isInteger(test.pendingFrom) && test.pendingFrom! >= 0 && test.pendingFrom! <= test.steps.length ? { pendingFrom: test.pendingFrom! } : {}), ...(test.visitor ? { visitor: true as const } : {}), ...(test.as ? { as: test.as } : {}), ...(test.identity && IDENTITY.test(test.identity) ? { identity: test.identity } : {}), ...(test.notes && /^[0-9a-f]{64}$/.test(test.notes) ? { notes: test.notes } : {}), ...setup, ...(disabled ? { disabled: true as const } : {}), ...viewport, ...card, ...(person.checksBy ? { checksBy: person.checksBy, checksHash: checksHash(test.steps) } : {}), ...(person.loosened ? { loosened: true as const } : {}), steps: test.steps, savedAt: new Date().toISOString() };
+  const saved: SavedTest & { goalSaved: string } = { version: 1, id, ...(test.rules ? { rules: test.rules } : {}), ...(test.planRules ? { planRules: test.planRules } : {}), goal: test.goal, goalSaved: test.goal, url: withoutSecrets(test.url), ...(test.draft ? { draft: true as const } : {}), ...(test.draft && Number.isInteger(test.pendingFrom) && test.pendingFrom! >= 0 && test.pendingFrom! <= test.steps.length ? { pendingFrom: test.pendingFrom! } : {}), ...(test.visitor ? { visitor: true as const } : {}), ...(test.as ? { as: test.as } : {}), ...(test.identity && IDENTITY.test(test.identity) ? { identity: test.identity } : {}), ...(test.notes && /^[0-9a-f]{64}$/.test(test.notes) ? { notes: test.notes } : {}), ...setup, ...(disabled ? { disabled: true as const } : {}), ...viewport, ...card, ...(person.checksBy ? { checksBy: person.checksBy, checksHash: checksHash(test.steps) } : {}), ...(person.loosened ? { loosened: true as const } : {}), ...(savedAnswerFrom(test.answer) ? { answer: savedAnswerFrom(test.answer)! } : {}), ...typed, steps: test.steps, savedAt: new Date().toISOString() };
   // The id is never masked: it is made here, never typed, and a --var value inside it would only break it.
   writeFileSync(path, `${JSON.stringify(saved, function (this: unknown, key: string, value: unknown) { return typeof value === "string" && !(this === saved && key === "id") ? mask(value) : value; }, 2)}\n`);
   return undefined;

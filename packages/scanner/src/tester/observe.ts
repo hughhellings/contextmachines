@@ -43,6 +43,8 @@ const PICTURE_MIN = 12;
 export const SNAPSHOT_CHARS = 10000;
 /** How much of the start page the planner reads, in characters. */
 export const PLAN_SNAPSHOT_CHARS = 8000;
+/** How much of the end page the answer step reads in its pluck look, in characters. */
+export const ANSWER_VIEW_CHARS = 12000;
 
 /** An element the actor may name: how to find it again. An item also says what it is inside. */
 export type SnapTarget = Target & { ref: string; /** How many in this look share its role and name (never saved): an element redrawn since is found again by them only when it was the one. */ same?: number; /** What is around it in this look (its row or box's other words and controls, never a field's value), as a hash, never saved: an element redrawn since is found again only where the same is around it (not another record's "Approve"). */ around?: string; /** The fingerprint (keys) of the look it was chosen from, set by the run as it acts (never saved): a list re-drawn in another order is still that look. */ look?: string };
@@ -90,7 +92,36 @@ export interface Snapshot {
   cutFields?: string[];
   /** The form fields' values, each as a line (masked): a value a custom picker set changes the look's fingerprint (keys), and changeOf says it. */
   values?: string[];
+  /** The pluck look only (CompactOptions.pluck): every numbered piece shown, and every one left out as too small to see (tiny), by its number. Never offered to the actor. */
+  pieces?: Map<string, PieceInfo>;
+  /** The pluck look only: how many items holding a line about the question didn't fit whole. */
+  itemsCut?: number;
 }
+
+/** A numbered piece of the pluck look: what code knows of it. Never offered to the actor, never anything the AI typed. */
+export interface PieceInfo {
+  /**
+   * "piece": an element with words of its own; "value": a group whose words are drawn as one line ("$15.99 / month"
+   * over two elements); "item": a box holding one item (a card, by its one heading or its alike siblings); "words": a
+   * run of words with no element of its own, numbered under its holder ("e88.1").
+   */
+  kind: "piece" | "value" | "item" | "words";
+  role: string;
+  /** Its words as the snapshot holds them, unmasked: a value group's drawn line; an item's none. */
+  words: string;
+  /** Its box, [x, y, w, h], as the snapshot gives it (a run of words: its holder's); none inside a frame. */
+  box?: [number, number, number, number];
+  /** A run of words: the ref of the element holding it, and which of that element's runs it is, from 1. */
+  holder?: string;
+  nth?: number;
+  /** Under TINY px either way (a screen-reader-only span): left out of the view, and never an answer. */
+  tiny?: true;
+  /** The embedded page it is in, by its ref prefix ("f1"). */
+  frame?: string;
+}
+
+/** What the page draws for a box the pluck look may group (drawnFacts): its words when they are one line, and its shape (its classes, else its tag and role) to tell alike siblings. */
+export type Drawn = { line?: string; shape: string };
 
 /** An embedded page the snapshot holds, by the prefix of its refs ("f1"): where it is, and whether it is on the test's site. */
 export interface FrameInfo {
@@ -234,6 +265,15 @@ export interface CompactOptions {
    * (the test's own typing) never names a term. Set (even empty) only for a judge's look, never the actor's.
    */
   about?: readonly string[];
+  /**
+   * The answer step's look: besides what a person acts on, every element with words of its own keeps its number as a
+   * piece, words with no element of their own are numbered under their holder ("[e88.1]"), a box whose words are drawn
+   * as one line is one value group, a card is an item group ("(box)"), pieces too small to see are left out, and page
+   * words that read like a number are escaped. A line about the question (about) brings its whole item, or none of it.
+   */
+  pluck?: boolean;
+  /** The pluck look's page facts (drawnFacts), by ref: without them there are no value groups, nor items by alike siblings. */
+  drawn?: ReadonlyMap<string, Drawn>;
 }
 
 /** At most this share of the room goes first to the lines naming the claim's words (CompactOptions.about). */
@@ -287,6 +327,85 @@ export function namedBy(name: string, words: string): boolean {
   return (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((w) => w.length >= 3 && !NO_NAME.has(w) && said.has(w));
 }
 
+/** A value group's drawn line is at most this many characters. */
+const LINE_MAX = 120;
+/** A piece whose box is under this many px either way is too small to see (a screen-reader-only span): left out. */
+const TINY = 2;
+/** An item brought whole into the pluck look has at most this many lines; a bigger one is not an item. */
+const ITEM_LINES = 40;
+/** One level of the pluck look's indent. */
+const PLUCK_INDENT = "  ";
+/** At most this many boxes are read in the page for the pluck look (drawnFacts). */
+const DRAWN_MAX = 400;
+/** Roles a pluck look's value group may be: plain boxes and paragraphs. */
+const VALUE_BOXES = new Set([...STRUCTURE, ...PLAIN, "paragraph"]);
+/** Roles a pluck look's item group may be: plain boxes, and a main part, side part, article, region or table with no name of its own. */
+const ITEM_BOXES = new Set([...STRUCTURE, "main", "complementary", "article", "region", "table"]);
+/** Roles a heading, a dialog or an alert has: their lines are kept first when room is short. */
+const KEPT = new Set(["heading", "dialog", "alertdialog", "alert"]);
+/** Boxes that are a row of something: a list item, a table row, a card. */
+const ROWISH = new Set(["row", "listitem", "article", "option", "treeitem", "gridcell", "cell"]);
+
+/** A piece's number in a view, as a pattern's source: "e86", "f1e12", a bare-words piece "e88.1". */
+export const REF_SOURCE = "(?:f\\d+)?e\\d+(?:\\.\\d+)?";
+/**
+ * Page words that read like a piece's number: "[e12]", "[ref=e12]", "f1e2", "e88.1", a bare "e12". A page can print one
+ * beside a real price to steer which piece is picked, so the pluck look escapes them (refsEscaped).
+ */
+export const REF_LOOKALIKE = new RegExp(`(?<![\\p{L}\\p{N}])\\[?(?:ref=)?${REF_SOURCE}\\]?(?![\\p{L}\\p{N}])`, "u");
+/** REF_LOOKALIKE, every one. */
+const REF_LOOKALIKES = new RegExp(REF_LOOKALIKE.source, "gu");
+
+/** Page words with every ref lookalike made unreadable as one: its brackets as ⟦ ⟧, and a zero-width space after its "e". Pure. */
+export function refsEscaped(s: string): string {
+  return s.replace(REF_LOOKALIKES, (m) => m.replace("[", "⟦").replace("]", "⟧").replace(/e(?=\d)/, "e\u200b"));
+}
+
+/** A masker that escapes ref lookalikes too (refsEscaped), keeping the stored values it knows (fieldValue reads them). */
+function escapingRefs(mask: (s: string) => string): (s: string) => string {
+  const every = (mask as { every?: () => [string, string][] }).every;
+  return Object.assign((s: string) => refsEscaped(mask(s)), every ? { every } : {});
+}
+
+/**
+ * The refs of the boxes a pluck look may group (no name, no words of their own, a child or more), in page order, at most
+ * DRAWN_MAX: those drawnFacts reads. The top page's only. Pure.
+ */
+export function groupRefs(yaml: string): string[] {
+  const out: string[] = [];
+  for (const line of yaml.split("\n")) {
+    const m = /^\s*- ([a-z]+)((?: \[[^\]]*\])*):$/.exec(line);
+    const ref = m && (VALUE_BOXES.has(m[1]!) || ITEM_BOXES.has(m[1]!)) ? /\[ref=(e\d+)\]/.exec(m[2]!)?.[1] : undefined;
+    if (ref) out.push(ref);
+    if (out.length >= DRAWN_MAX) break;
+  }
+  return out;
+}
+
+/**
+ * Runs in the page, self-contained. For each box (null: not found), its innerText when that is one line, spaces made
+ * one, and its shape: its classes (those with a digit left out, as a build's hashes have), else its tag and role, so a
+ * card set styled alike is alike whatever tag each card has.
+ */
+export function drawnFacts(els: (Element | null)[]): (Drawn | null)[] {
+  return els.map((el) => {
+    if (!el) return null;
+    const rows = ((el as HTMLElement).innerText ?? "").split(/\n+/).map((r) => r.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const classes = [...el.classList].filter((c) => !/\d/.test(c)).sort();
+    const shape = classes.length ? `.${classes.join(".")}` : `${el.tagName}.${el.getAttribute("role") ?? ""}`;
+    return rows.length === 1 ? { line: rows[0]!, shape } : { shape };
+  });
+}
+
+/** What the page draws for each box the pluck look may group (groupRefs, drawnFacts), by ref. The top page only. */
+async function drawnOf(page: Page, yaml: string): Promise<Map<string, Drawn>> {
+  const refs = groupRefs(yaml);
+  const els = await Promise.all(refs.map((r) => page.locator(`aria-ref=${r}`).elementHandle({ timeout: 500 }).catch(() => null)));
+  const facts = await page.evaluate(drawnFacts, els).catch(() => [] as (Drawn | null)[]);
+  await Promise.all(els.map((e) => e?.dispose().catch(() => {})));
+  return new Map(refs.flatMap((r, k) => (facts[k] ? [[r, facts[k]!] as const] : [])));
+}
+
 /** At most this many boxes are kept past the room. */
 const KEEP_BOXES = 12;
 /** Text boxes, as the room rule keeps them. */
@@ -319,6 +438,7 @@ function fieldValues(nodes: readonly Pick<Node, "role" | "name" | "after" | "ref
 
 export function compact(yaml: string, mask: (s: string) => string = (s) => s, cap = SNAPSHOT_CHARS, fields: readonly Field[] = [], o: CompactOptions | Set<string> = {}): Compacted {
   const opts: CompactOptions = o instanceof Set ? { prev: o } : o;
+  if (opts.pluck) mask = escapingRefs(mask);
   const marks = new Map(fields.map((f) => [f.name, f.empty ? " [required, empty]" : " [invalid]"]));
   const nodes: Node[] = [];
   const allRefs = new Set<string>();
@@ -329,6 +449,24 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
   let dialog: string | undefined;
   /** A table part's line, should it be offered (see CELLS): decided once the whole tree is read. */
   const cellLines = new Map<number, string>();
+  /** The pluck look's pieces, by node, before the room is chosen. */
+  const pieceAt = new Map<number, PieceInfo & { ref: string }>();
+  /** How many runs of words each holder has numbered so far. */
+  const runs = new Map<string, number>();
+  /** The pluck look's number for a run of words under `parent` ("e88.1"), kept as a piece; none outside a numbered element or inside another site's frame. */
+  const wordsRef = (i: number, parent: number, words: string): string | undefined => {
+    let holder: Node | undefined;
+    for (let p = parent; p >= 0 && !holder; p = nodes[p]!.parent) {
+      if (nodes[p]!.ref) holder = nodes[p];
+      else if (nodes[p]!.framed) return undefined;
+    }
+    if (!holder?.ref) return undefined;
+    const nth = (runs.get(holder.ref) ?? 0) + 1;
+    runs.set(holder.ref, nth);
+    const ref = `${holder.ref}.${nth}`;
+    pieceAt.set(i, { ref, kind: "words", role: "text", words, holder: holder.ref, nth, ...(holder.box ? { box: holder.box } : {}), ...(holder.framed ? { frame: holder.framed } : {}) });
+    return ref;
+  };
   for (const line of yaml.split("\n")) {
     if (!line.trim()) continue;
     // YAML quotes a whole line whose name holds ": " ('- 'link "Sponsored: Big safari" [ref=e5]'' or
@@ -345,7 +483,8 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
       if (!said || /^\/(url|placeholder):/.test(said)) continue;
       const words = scalar(said);
       const i = nodes.length;
-      nodes.push({ i, indent, role: "", name: "", attrs: "", words, parent, children: [], offered: false, keep: false, line: `${" ".repeat(indent)}${mask(words)}` });
+      const run = opts.pluck ? wordsRef(i, parent, words) : undefined;
+      nodes.push({ i, indent, role: "", name: "", attrs: "", words, parent, children: [], offered: false, keep: false, line: `${" ".repeat(indent)}${run ? `[${run}] ` : ""}${mask(words)}` });
       if (parent >= 0) nodes[parent]!.children.push(i);
       continue;
     }
@@ -371,15 +510,22 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
     const shown = `${name ? ` "${mask(name)}"` : ""}${/\[shows /.test(extra) ? mask(extra) : extra}${after ? `: ${FIELD_ROLES.has(role) ? fieldValue(after, name, mask) : mask(after)}` : ""}`;
     const offered = Boolean(ref && INTERACTIVE.has(role));
     const node: Node = { i, indent, role, name, attrs, parent, children: [], offered, keep: false, ...(ref ? { ref } : {}), ...(framed ? { framed } : {}), ...(after ? { after } : {}), ...(box ? { box: [Number(box[1]), Number(box[2]), Number(box[3]), Number(box[4])] as [number, number, number, number] } : {}) };
+    const run = opts.pluck && role === "text" && !ref && after ? wordsRef(i, parent, after) : undefined;
     if (offered) {
       node.line = `${ind}[${ref}] ${role}${shown}${FIELD_ROLES.has(role) ? (marks.get(name) ?? "") : ""}`;
       node.keep = true;
+    } else if (run) node.line = `${ind}[${run}] ${mask(after!)}`;
+    else if (opts.pluck && ref && (after || name)) {
+      // A piece: an element with words of its own keeps its number in the pluck look.
+      node.line = `${ind}[${ref}] ${role}${shown}`;
+      node.keep = KEPT.has(role);
+      pieceAt.set(i, { ref, kind: "piece", role, words: after || name, ...(node.box ? { box: node.box } : {}), ...(framed ? { frame: framed } : {}) });
     } else if (STRUCTURE.has(role)) {
       // Structure alone says nothing: only its words, if any.
       if (after) node.line = `${ind}${mask(after)}`;
     } else {
       node.line = `${ind}${role}${shown}`;
-      node.keep = role === "heading" || role === "dialog" || role === "alertdialog" || role === "alert";
+      node.keep = KEPT.has(role);
     }
     if (!offered && ref && CELLS.has(role)) cellLines.set(i, `${ind}[${ref}] ${role}${name ? ` "${mask(clip(name, ITEM_CHARS))}"` : ""}${/\[shows /.test(extra) ? mask(extra) : extra}${after ? `: ${mask(after)}` : ""}`);
     nths.set(i, nth);
@@ -567,6 +713,57 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
     // A wordless box in a row (a colour swatch, a dot) doesn't make the row more than a row: it is the row's part.
     plainOnly[k] = (x.role === "" || PLAIN.has(x.role) || ROWS.has(x.role) || x.role === "box") && (!x.offered || x.role === "box") && x.children.every((c) => plainOnly[c]);
   }
+  /**
+   * The pluck look's groups and cuts, once the tree is read. A piece too small to see is left out (tiny). A box with no
+   * words of its own, holding only plain words, whose words the page draws as one line (drawn), is one value group: its
+   * line is that drawn line, its parts not shown again. A plain box with no words of its own is an item group, "(box)",
+   * when it holds the one heading of its part of the page and words besides, when a heading of its own opens it (a
+   * section) or it is a table, or when it is one of two or more alike siblings (drawn shape) each holding a number or
+   * a heading (a person's card).
+   * Never the whole page.
+   */
+  const groupPieces = () => {
+    for (const [k, p] of pieceAt) {
+      if (!p.box || (p.box[2] >= TINY && p.box[3] >= TINY)) continue;
+      nodes[k]!.line = undefined;
+      p.tiny = true;
+    }
+    const heads = new Array<number>(n).fill(0);
+    for (let k = n - 1; k >= 0; k--) heads[k] = (nodes[k]!.role === "heading" ? 1 : 0) + nodes[k]!.children.reduce((sum, c) => sum + heads[c]!, 0);
+    /** Inside a value group: its parts are the group's. */
+    const grouped = new Set<number>();
+    const own = (x: Node) => !x.ref || x.offered || x.name !== "" || x.after !== undefined || !x.children.length || pieceAt.has(x.i) || grouped.has(x.i);
+    const ind = (x: Node) => " ".repeat(x.indent);
+    for (const x of nodes) {
+      const line = x.ref ? opts.drawn?.get(x.ref)?.line : undefined;
+      if (own(x) || !VALUE_BOXES.has(x.role) || !line || line.length > LINE_MAX) continue;
+      const inside = subtree(x.i).slice(1);
+      if (!inside.every((k) => nodes[k]!.role === "" || PLAIN.has(nodes[k]!.role))) continue;
+      x.line = `${ind(x)}[${x.ref}] ${x.role}: ${mask(line)}`;
+      pieceAt.set(x.i, { ref: x.ref!, kind: "value", role: x.role, words: line, ...(x.box ? { box: x.box } : {}) });
+      for (const k of inside) {
+        nodes[k]!.line = undefined;
+        pieceAt.delete(k);
+        grouped.add(k);
+      }
+    }
+    /** A box's words and the names inside it (a heading's, a link's, a cell's). */
+    const said = (k: number) => [wordsOf[k], ...subtree(k).map((c) => nodes[c]!.name)].join(" ").trim();
+    const holdsNumber = (k: number) => /\p{N}/u.test(said(k));
+    const shapeOf = (k: number) => (nodes[k]!.ref ? opts.drawn?.get(nodes[k]!.ref!)?.shape : undefined);
+    for (const x of nodes) {
+      if (own(x) || !ITEM_BOXES.has(x.role) || !said(x.i)) continue;
+      if (x.parent < 0) continue;
+      const oneHeading = heads[x.i] === 1 && heads[x.parent]! >= 2 && Boolean(wordsOf[x.i]);
+      const section = (nodes[x.children[0]!]!.role === "heading" && x.children.length > 1) || x.role === "table";
+      const shape = shapeOf(x.i);
+      const held = (k: number) => holdsNumber(k) || heads[k]! > 0;
+      const alike = shape !== undefined && held(x.i) && nodes[x.parent]!.children.filter((c) => shapeOf(c) === shape && held(c)).length >= 2;
+      if (!oneHeading && !section && !alike) continue;
+      x.line = `${ind(x)}[${x.ref}] ${x.role} (box)`;
+      pieceAt.set(x.i, { ref: x.ref!, kind: "item", role: x.role, words: "", ...(x.box ? { box: x.box } : {}), ...(x.framed ? { frame: x.framed } : {}) });
+    }
+  };
   const items = new Set<number>();
   const itemNth = new Map<number, number>();
   const itemSeen = new Map<string, number>();
@@ -591,7 +788,9 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
     }
     for (const c of x.children) visit(c);
   };
-  for (const r of roots) visit(r.i);
+  // The pluck look numbers pieces, never rows to click: a clickable card stays its pieces.
+  if (opts.pluck) groupPieces();
+  else for (const r of roots) visit(r.i);
   for (const k of items) {
     const x = nodes[k]!;
     const name = clip(wordsOf[k]!, 200);
@@ -625,7 +824,8 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
   let pictures = 0;
   const shownPicture = (x: Node) => PICTURES.has(x.role) && Boolean(x.ref) && !x.framed && Boolean(x.box) && x.box![2] >= PICTURE_MIN && x.box![3] >= PICTURE_MIN;
   for (const x of nodes) {
-    if (pictures >= IMAGE_MAX) break;
+    // The pluck look's pictures are pieces already.
+    if (opts.pluck || pictures >= IMAGE_MAX) break;
     if (x.offered || x.line === undefined || !shownPicture(x)) continue;
     let inside = false;
     for (let p = x.parent; p >= 0 && !inside; p = nodes[p]!.parent) inside = nodes[p]!.offered || items.has(p);
@@ -681,6 +881,17 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
   // For an end judge: the page's lines naming the claim's words, before any tier (CompactOptions.about).
   /** Lines of the page's words cut to a window around the claim's words: shown only in part, so said in the marker. */
   let partLines = 0;
+  /** The pluck look's item a line is in: its nearest item group or row-like box, when that has at most ITEM_LINES lines. */
+  const itemAround = (k: number): number | undefined => {
+    for (let p = nodes[k]!.parent; p >= 0; p = nodes[p]!.parent) {
+      const x = nodes[p]!;
+      if (pieceAt.get(p)?.kind !== "item" && !(ROWISH.has(x.role) && !CELLS.has(x.role))) continue;
+      return subtree(p).filter((c) => nodes[c]!.line !== undefined).length <= ITEM_LINES ? p : undefined;
+    }
+    return undefined;
+  };
+  /** The items the pluck look's lines about the question are in. */
+  const aboutItems = new Set<number>();
   if (opts.about?.length) {
     const room = Math.floor(cap * ABOUT_SHARE);
     let got = 0;
@@ -725,9 +936,18 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
     }
     hits.sort((a, b) => b.score - a.score || a.first - b.first || posOf.get(a.k)! - posOf.get(b.k)!);
     // Each hit with its neighbours right after it, in rank order: a label whose value is on the next line keeps
-    // that line even when many lower hits follow (they'd push it out if every hit came first).
+    // that line even when many lower hits follow (they'd push it out if every hit came first). In the pluck look, a hit
+    // in an item brings the whole item, or none of it (the item is then said as cut).
     const hitOf = new Map(hits.map((h) => [h.k, h]));
     for (const h of hits) {
+      const item = opts.pluck ? itemAround(h.k) : undefined;
+      if (item !== undefined) {
+        aboutItems.add(item);
+        const left = subtree(item).filter((k) => nodes[k]!.line !== undefined && !take.has(k));
+        const need = left.reduce((sum, k) => sum + cost(k), 0);
+        if (got + need <= room && used + need <= cap - MARKER_ROOM) for (const k of left) add(k, hitOf.get(k));
+        continue;
+      }
       add(h.k, h);
       if (!take.has(h.k)) continue;
       const j = posOf.get(h.k)!;
@@ -798,8 +1018,15 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
   // Rendered in sections, each in page order.
   const text: string[] = [];
   if (formLine) text.push(formLine);
+  /** How many kept lines a line sits under: in the pluck look its indent, so a box left out never seems to hold the lines after its kept parent. */
+  const keptAbove = (k: number) => {
+    let depth = 0;
+    for (let p = nodes[k]!.parent; p >= 0; p = nodes[p]!.parent) if (take.has(p) && nodes[p]!.line !== undefined) depth++;
+    return depth;
+  };
+  const lineOf = (k: number) => (opts.pluck ? `${PLUCK_INDENT.repeat(keptAbove(k))}${nodes[k]!.line!.trimStart()}` : nodes[k]!.line!);
   const section = (header: string, ks: number[]) => {
-    const lines = ks.filter((k) => take.has(k)).map((k) => nodes[k]!.line!);
+    const lines = ks.filter((k) => take.has(k)).map(lineOf);
     if (!lines.length) return;
     if (header) text.push(header);
     text.push(...lines);
@@ -828,7 +1055,6 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
   // never plain words after it (a "Synced 3" line a form redraws below its Save). The nearest box that has any, up
   // to 4 boxes up. A field's value is never part of it (a form redrawn as it is typed in is still the
   // same form), nor a control's state.
-  const ROWISH = new Set(["row", "listitem", "article", "option", "treeitem", "gridcell", "cell"]);
   /** After it in a row, only what names the record (its cells, its heading) and the row's controls count. */
   const NAMING = new Set(["cell", "gridcell", "rowheader", "heading"]);
   const aroundOf = (x: Node): string => {
@@ -891,11 +1117,13 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
   const values = fieldValues(nodes, mask);
   const keys = createHash("sha1").update([...usable].sort().join("\n")).update(`\nfocus\u0000${focusedLine ?? ""}`).update(`\nwords\u0000${pageWords}`).update(values.length ? `\nvalues\u0000${values.join("\n")}` : "").digest("hex");
   const itemRefs = new Set([...items].map((k) => nodes[k]!.ref!).filter(Boolean));
-  const alerts = nodes
-    .filter((x) => x.role === "alert")
-    // Masked before it is clipped, so a secret cut short is never left unmasked.
-    .map((x) => clip(mask(subtree(x.i).map((k) => { const y = nodes[k]!; return [y.name, y.role === "" ? y.words : y.after].filter(Boolean).join(" "); }).filter(Boolean).join(" ").replace(/\s+/g, " ").trim()), 200))
-    .filter(Boolean);
+  /** Every name and word in a box, as one line. */
+  const allWords = (i: number) => subtree(i).map((k) => { const y = nodes[k]!; return [y.name, y.role === "" ? y.words : y.after].filter(Boolean).join(" "); }).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  // Masked before it is clipped, so a secret cut short is never left unmasked.
+  const alerts = nodes.filter((x) => x.role === "alert").map((x) => clip(mask(allWords(x.i)), 200)).filter(Boolean);
+  // The pluck look's pieces shown, and those left out as too small to see; the items about the question not shown whole.
+  const pieces = new Map([...pieceAt].filter(([k, p]) => p.tiny || (take.has(k) && !nodes[k]!.offered)).map(([, { ref, ...p }]) => [ref, p]));
+  const itemsCut = [...aboutItems].filter((i) => subtree(i).some((k) => nodes[k]!.line !== undefined && !take.has(k))).length;
   return {
     text: text.join("\n"),
     refs,
@@ -917,6 +1145,7 @@ export function compact(yaml: string, mask: (s: string) => string = (s) => s, ca
     ...(alerts.length ? { alerts } : {}),
     ...(cutFields.length ? { cutFields } : {}),
     ...(values.length ? { values } : {}),
+    ...(opts.pluck ? { pieces, ...(itemsCut ? { itemsCut } : {}) } : {}),
   };
 }
 
@@ -1230,9 +1459,10 @@ export function markShown(yaml: string, shown: readonly Shown[]): string {
 /**
  * A look at the page now. `prev`, the last look (or its refs): what is new since is shown near the
  * top. `cap`: the room, the actor's by default. `onSite`: whether an embedded page's address is on
- * the test's site, so its elements may be offered.
+ * the test's site, so its elements may be offered. `pluck`: the answer step's look (CompactOptions.pluck), with the
+ * page read for its groups (drawnFacts).
  */
-export async function observe(page: Page, mask: (s: string) => string = (s) => s, prev?: Pick<Snapshot, "allRefs" | "itemRefs"> | Set<string>, cap = SNAPSHOT_CHARS, o: { onSite?: (url: string) => boolean; restCap?: number; keepFor?: string; about?: readonly string[] } = {}): Promise<Snapshot> {
+export async function observe(page: Page, mask: (s: string) => string = (s) => s, prev?: Pick<Snapshot, "allRefs" | "itemRefs"> | Set<string>, cap = SNAPSHOT_CHARS, o: { onSite?: (url: string) => boolean; restCap?: number; keepFor?: string; about?: readonly string[]; pluck?: boolean } = {}): Promise<Snapshot> {
   await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
   let yaml = await page.ariaSnapshot({ mode: "ai", boxes: true, timeout: 5000 }).catch(() => page.ariaSnapshot({ mode: "ai", timeout: 5000 }).catch(() => ""));
   const fields = await page.evaluate(invalidFields).catch(() => [] as Field[]);
@@ -1254,7 +1484,8 @@ export async function observe(page: Page, mask: (s: string) => string = (s) => s
   const prevRefs = prev instanceof Set ? prev : prev?.allRefs;
   const frames = await framesOf(page, yaml, mask, o.onSite).catch(() => ({}));
   const prevItems = prev instanceof Set ? undefined : prev?.itemRefs;
-  const c = compact(yaml, mask, cap, fields, { ...(prevRefs ? { prev: prevRefs } : {}), ...(prevItems ? { prevItems } : {}), ...(viewport ? { viewport } : {}), frames, ...(o.restCap !== undefined ? { restCap: o.restCap } : {}), ...(o.keepFor ? { keepFor: o.keepFor } : {}), ...(o.about ? { about: o.about } : {}) });
+  const drawn = o.pluck ? await drawnOf(page, yaml).catch(() => new Map<string, Drawn>()) : undefined;
+  const c = compact(yaml, mask, cap, fields, { ...(prevRefs ? { prev: prevRefs } : {}), ...(prevItems ? { prevItems } : {}), ...(viewport ? { viewport } : {}), frames, ...(o.restCap !== undefined ? { restCap: o.restCap } : {}), ...(o.keepFor ? { keepFor: o.keepFor } : {}), ...(o.about ? { about: o.about } : {}), ...(drawn ? { pluck: true, drawn } : {}) });
   const url = page.url();
   return { url: mask(withoutSecrets(url)), title: mask(await page.title().catch(() => "")), ...c, keys: createHash("sha1").update(`${url}\n${c.keys}`).digest("hex") };
 }

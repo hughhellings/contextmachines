@@ -1,0 +1,78 @@
+# Copy to .github/workflows/contextmachines-guides.yml, and commit contextmachines/guides/ (each
+# guide's saved test is in its folder). After every successful deploy, it checks each guide again on
+# the address that was deployed, with no AI, and fails the job when a guide is broken.
+#
+# Your host sends the deploy (Vercel, Netlify and others, or your own deploy job): each guide is
+# replayed there with --url, its own path kept. Write your guides against the site you deploy.
+# A preview behind Vercel's deployment protection can't be checked (it says couldn't check): check
+# the production deploy only (the `if` below), or turn the protection off for previews.
+name: Guides
+
+on:
+  deployment_status:
+  # To check every pull request instead, start your app in the job (the step below) and use this
+  # trigger, with SITE_URL set to your app's address:
+  # pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guides:
+    # A deploy is checked once it has gone live, not while it is still building.
+    if: github.event.deployment_status.state == 'success'
+    # Production deploys only (protected previews can't be checked), by the deploy's own production flag, as
+    # environment names differ by host and case:
+    # if: github.event.deployment_status.state == 'success' && github.event.deployment.production_environment == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The browser of the package's own Playwright. Run from the temp folder, so the repository's
+      # package.json can't change what npx fetches. 1 moves to each 1.x release and never to 2.0.
+      - name: Install Context Machines and Chromium
+        working-directory: ${{ runner.temp }}
+        run: npx --yes --package=contextmachines@1 -- playwright install --with-deps chromium
+      # With pull_request only, start your app here, for example:
+      # - run: npm ci && npm run build && (npm start &) && npx wait-on http://localhost:3000
+      # Exit codes: 0 every guide still works, 1 one is broken or was never proven, 3 one couldn't be
+      # checked, 4 one changed and its redraft (in its draft/ folder) waits for `guide accept`.
+      # A changed guide is a warning; anything else that isn't 0 fails the job.
+      - name: Check the guides
+        env:
+          # The address that was deployed. With pull_request, your app's (SITE_URL: http://localhost:3000).
+          SITE_URL: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          code=0
+          npx --yes contextmachines@1 guide check --all --url "$SITE_URL" || code=$?
+          if [ "$code" = 4 ]; then
+            echo "::warning::A guide changed. In your project folder run gh run download $RUN_ID --name guide-redrafts --dir contextmachines/guides then read its draft/changes.md and run npx contextmachines guide accept <guide>"
+            exit 0
+          fi
+          exit "$code"
+      # Only the redrafts (each changed guide's draft/ folder, with its changes.md), laid out as under
+      # contextmachines/guides/ (<host>/<guide>/draft/): nothing your project already has, so
+      # gh run download (which never writes over a file) puts them in place there (the command above).
+      - name: Gather the redrafts
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/guide-redrafts"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cd contextmachines/guides 2>/dev/null || exit 0
+          for d in */*/draft; do
+            if [ -d "$d" ]; then mkdir -p "$out/$d" && cp -R "$d/." "$out/$d/"; fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: guide-redrafts
+          path: ${{ runner.temp }}/guide-redrafts/
+          if-no-files-found: ignore

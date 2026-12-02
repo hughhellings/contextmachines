@@ -6,7 +6,7 @@
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import path, { dirname, join, relative, resolve } from "node:path";
 
 const MARKS = ["contextmachines.config.json", "contextmachines", "package.json", ".git"];
 
@@ -15,17 +15,30 @@ export function inProject(dir: string, home = homedir()): boolean {
   let at = resolve(dir);
   const top = resolve(home);
   for (;;) {
-    if (at === top || at === dirname(at)) return false;
+    if (relative(top, at) === "" || at === dirname(at)) return false;
     if (MARKS.some((m) => existsSync(join(at, m)))) return true;
     at = dirname(at);
   }
+}
+
+/** Whether `dir` is the home folder or a folder inside it, on any OS ("\\" and any case on Windows). */
+export function underHome(dir: string, home: string, p: typeof path = path): boolean {
+  const rel = p.relative(p.resolve(home), p.resolve(dir));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
+}
+
+/** A folder as the person knows it: the home folder, or a folder in it, as ~ (matched as underHome does, any case on Windows). */
+export function homeShort(dir: string, home: string, p: typeof path = path): string {
+  if (!home || !underHome(dir, home, p)) return dir;
+  const rel = p.relative(p.resolve(home), p.resolve(dir));
+  return rel ? `~${p.sep}${rel}` : "~";
 }
 
 /** The folder runs go to when no --out is given. */
 export function defaultOut(cwd = process.cwd(), home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
   const here = resolve(cwd, "contextmachines");
   // CI, and a folder outside the home folder (a temp or build folder): where it runs, as ever.
-  const under = resolve(cwd) === resolve(home) || resolve(cwd).startsWith(`${resolve(home)}/`);
+  const under = underHome(cwd, home);
   if (env.CI || !under) return here;
   return inProject(cwd, home) ? here : join(home, ".contextmachines");
 }

@@ -16,9 +16,13 @@ export interface PriceBound {
 
 /** What a step must leave true, measured by the browser (check.ts). The AI never decides pass or fail of a measured check; a judged one is labelled. */
 export type Check =
-  /** `inView`: the words must show inside the window, not only on the page (a goal that brings them into view; measured.ts). */
-  | { kind: "text_visible"; text: string; inView?: boolean }
-  | { kind: "url_contains"; text: string }
+  /**
+   * `inView`: the words must show inside the window, not only on the page (a goal that brings them into view; measured.ts).
+   * `mended`: the tester wrote it in place of a FACT question plan's check (answer.ts mendGuessedChecks): its miss shows
+   * nothing about the site. Kept in a saved test, never read from a plan.
+   */
+  | { kind: "text_visible"; text: string; inView?: boolean; mended?: true }
+  | { kind: "url_contains"; text: string; mended?: true }
   /** `count`: exactly this many of that role and name show (every match counted, name whole, case aside): "three Delete buttons". */
   | { kind: "element_visible"; role: string; name: string; inView?: boolean; count?: number; /** With count: the items are the only ones in their list ("only pears is listed"), set from the words (count-items.ts markOnly). */ only?: boolean; /** Only an element of this very role holds it: never words on screen standing for one (check.ts). */ ownRole?: true }
   | { kind: "title_contains"; text: string }
@@ -255,7 +259,7 @@ export interface Target {
 
 /** An action as it was done, kept for replay: its element by role and name, never a ref, a snapshot or a typed secret. */
 export type CachedAction =
-  | { type: "click"; target: Target; /** Keys held for it. */ mods?: Modifier[] }
+  | { type: "click"; target: Target; /** Keys held for it. */ mods?: Modifier[]; /** The press a guide stopped before (a send, an invite, a delete): found and shown on replay, never pressed; the run stops there. */ stop?: true; /** That stop was refused as a form's send to the site's owners (act.ts FORM_SEND): its replay says so again. */ sends?: true }
   | { type: "hover"; target: Target }
   | { type: "fill"; target: Target; value: string; /** A plainly fake test value the browser made up (the actor said "auto"). */ madeUp?: true }
   | { type: "select"; target: Target; value: string; madeUp?: true }
@@ -302,6 +306,24 @@ export interface SubAction {
   cached?: true;
   /** A safety stop: it was not done. */
   blocked?: true;
+  /** What a guide needs about it (a click, fill, select, press or open that worked): where it was on screen, and its photo. */
+  record?: ActionRecord;
+}
+
+/** What a guide needs about one action: what was pressed or filled, where it was on screen, and its photo. */
+export interface ActionRecord {
+  kind: "click" | "fill" | "select" | "press" | "open";
+  /** The element as a person names it: its role and accessible name ("button", "Invite"). Absent for "open". */
+  target?: { role: string; name: string };
+  /** What was typed or chosen, as the placeholder the run shows ("{email}", "{password}") or the literal option for a select. Never a secret's value. */
+  value?: string;
+  /** The element's box in CSS pixels of the viewport photo, read after scroll-into-view, just before the press. Absent when it couldn't be read. */
+  box?: { x: number; y: number; width: number; height: number };
+  viewport: { width: number; height: number };
+  url: string;
+  title: string;
+  /** The photo taken just before the press (viewport, already masked as today), relative to the run folder: "action-3-1.jpg". */
+  shot?: string;
 }
 
 export interface StepResult {
@@ -393,6 +415,10 @@ export interface TestResult {
   /** The goal card the run was given (goalspec.ts), kept with the result so a wrong card is visible. */
   goalCard?: GoalCard;
   goal: string;
+  /** The goal as the person typed it, when `goal` is the plain line it was read into (goalline.ts). */
+  typedGoal?: string;
+  /** How the typed goal was read (cli/goal-line.ts): its line and where it came from, or why it ran as typed. */
+  readAs?: { line: string; kind: "question" | "howto" | "find" | "guide"; /** A guide's line: the page it ends on. */ page?: string; from: "ai" | "cached" | "saved" } | { asTyped: true; why: string };
   url: string;
   verdict: TestVerdict;
   steps: StepResult[];
@@ -432,6 +458,13 @@ export interface TestResult {
   cardCheck?: { status: "held" | "not_held" | "unmeasured"; why: string };
   /** For a "reached" PASS: how it reads ("reached the page; the goal named nothing to check on it"). */
   reached?: string;
+  /**
+   * A guide's run (RunOptions.guide) where every step's own check held and only the check of the end page against the
+   * goal fell short: why, as said. Set only where that one check lowers it (run.ts endLowered): a reach-only pass that
+   * named nothing to check, a reach whose end page its main heading doesn't name, or a look-only goal's card outcome
+   * not holding there. Never when anything lowered it after; whether a guide is walked is guide-writer.ts walkedOf's.
+   */
+  endUnconfirmed?: string;
   /**
    * For a "weak" PASS (no AI decided it, yet what was measured shows little: only a label such as "Price:",
    * or only a value the test typed itself that no fresh load showed kept): why, in plain words.
@@ -491,6 +524,130 @@ export interface TestResult {
   recoveries?: { step: number; refusal: string; control: string; from?: string; options: string[]; to?: string }[];
   /** Only in runs from before "Set up sign-in" existed (a person passed a check or typed a code mid-run): read, never made now. */
   handovers?: import("../../../../cli/app/contracts.ts").HandOverRecord[];
+  /** A question's answer, proven on the page by code (answer.ts): only on a PASS. Site words: show as text only. */
+  answer?: Answer;
+  /** How a question goal was read (answer.ts questionOf): on every question run. */
+  question?: { kind: "fact" | "howto"; subject: string[]; qualifier?: string; period?: Period };
+  /** Why a question got no answer, on a NOT SURE (masked; quoted site words only when they are the reason). */
+  answerMiss?: string;
+  /** What a give/show/find-me goal ended on, read by code off the end page (found.ts): only on a PASS. Site words: show as text only. */
+  found?: Found;
+}
+
+/** A question's answer (answer.ts): every word backed by the page the run ended on. */
+export interface Answer {
+  kind: "fact" | "howto";
+  /** fact: written by code from proven page words (answer.ts writeAnswer); howto: "1. Open Settings  2. Billing  3. Change plan". Masked. */
+  text: string;
+  /** fact: the verified quotes; howto: the last step's check words. Site text, untrusted. */
+  quotes: { text: string; url: string }[];
+  /** The end page (masked, no secrets). */
+  url: string;
+  route?: string[];
+  /** fact: the page's own name of the item the answer is in. */
+  item?: string;
+  /** fact: the AI's item as the page draws it, to find it again on a replay. */
+  box?: AnswerBox;
+  /** fact: what the text was written from (for --json, MCP, saving). */
+  parts?: AnswerPart[];
+  /** fact: the switch pressed for a second reading ("Yearly"), as the page writes it. */
+  pressed?: string;
+  /** fact: why the other billing period couldn't be read after pressing the switch (the answer gives the shown one only). */
+  unread?: string;
+  /** A replay found every saved quote again just now (no AI). */
+  checkedAgain?: true;
+  /** A replay with an AI found a new answer after the saved one changed: the old quote. */
+  changedFrom?: string;
+}
+
+/** What a give/show/find-me goal ended on, read by code off the end page (found.ts): on the result only on a PASS. */
+export interface Found {
+  /** "Found: "<title>" by <owner>: <address>. Latest: <how>.", written by code from the page's own words. Masked. */
+  text: string;
+  /** The page's own title for it. Site text, untrusted. */
+  title: string;
+  /** The end page (masked, no secrets). */
+  url: string;
+  /** Who it is by, as the page says. Site text, untrusted. */
+  owner?: string;
+  /** Where the owner was read: the page's structured data, its author tag, or the byline by its heading. */
+  ownerFrom?: "structured data" | "author tag" | "byline";
+  /** How "latest" was proven, when the goal asked for it. */
+  latest?: string;
+}
+
+/** What the answer ask is given: the question and the end page's numbered view, masked (answer.ts). */
+export interface AnswerInput {
+  question: string;
+  url: string;
+  title: string;
+  /** The end page as numbered pieces (observe with `pluck`), masked. */
+  view: string;
+  notes?: string;
+  /** The one repair round: the reply that couldn't be used, and the one problem with it. */
+  fix?: { reply: AnswerReply; problem: string };
+}
+
+/** A billing period, as a price's line or the page's Monthly/Yearly switch names it. */
+export type Period = "month" | "year";
+
+/** The kinds of value an answer part can be. */
+export const ANSWER_PART_KINDS = ["money", "date", "duration", "number", "percent", "text"] as const;
+
+/** One proven value of a FACT answer and what code read beside it on the page (answer.ts partFrom); the answer's text is written from these. */
+export interface AnswerPart {
+  /** The value as the page writes it: the whole page match of its kind ("£29", "£29-£49", "January 15, 2001", "John Roe"). */
+  value: string;
+  kind: (typeof ANSWER_PART_KINDS)[number];
+  /** The proven quote it came from (shown in "Seen on"): the drawn line of the copy code wrote. */
+  quote: string;
+  /** The raw words of that line's element, to find it again on a replay (the drawn line may lose hidden parts). */
+  find?: string;
+  /** What the price is per, from its own line ("/mo": month); a line that only says how it is billed gives that. */
+  rate?: Period;
+  /** How it is billed, from its own line ("billed annually") or, if the line doesn't say, from the selected switch. */
+  billing?: Period;
+  /** Who it is per, from its own line ("per seat"). */
+  per?: string;
+  /** A price's own line says it is the least or the most ("From £29", "up to £49"). */
+  bound?: "from" | "up to";
+  /** A date's label: the quote's word just before it ("founded in"), or its row's label ("launched"). */
+  label?: string;
+  /** The switch pressed before this part was read ("Yearly Save 53%"); absent for the first reading. */
+  pressed?: string;
+  /** A saving code found in the switch's name or the price's own line ("save 53%"). */
+  saving?: string;
+}
+
+/** The box a FACT answer's item is, as the page draws it: its own name and its tag, to find it again on a replay. */
+export interface AnswerBox {
+  name: string;
+  tag: string;
+}
+
+/** Why the AI found no answer, from a fixed list: no sentence of the AI's ever reaches a reason. */
+export const ANSWER_MISSING = ["not_on_page", "only_in_picture", "page_cut", "behind_sign_in", "still_loading", "none"] as const;
+/** What a pointed piece holds. */
+export const PIECE_WHATS = ["amount", "period", "name", "role", "title", "link", "owner", "date", "number", "percent", "duration", "says"] as const;
+
+/** One piece the AI points at: its number in the view, what it holds, and which of its values when it holds several. */
+export interface PickedValue {
+  ref: string;
+  what: (typeof PIECE_WHATS)[number];
+  /** Empty unless the piece holds more than one value of its kind: then the one meant, as the piece shows it. */
+  which: string;
+}
+
+/** The AI's pointers: numbers in the view, never words; code reads, proves and writes the answer (answer.ts). */
+export interface AnswerReply {
+  found: boolean;
+  missing: (typeof ANSWER_MISSING)[number];
+  /** The number of the card, row, column or section that holds the answer; "" when none. */
+  item: string;
+  /** 0..MAX_VALUES pieces that hold the answer's values. */
+  values: PickedValue[];
+  /** For a yes/no question only: what the page says; "none" otherwise. */
+  yesno: "yes" | "no" | "none";
 }
 
 /**
@@ -621,6 +778,8 @@ export interface TesterBrain {
    * elsewhere, its element is gone, or the step's check already holds.
    */
   decideMany?(input: DecideInput): Promise<Action[]>;
+  /** A question's answer read off the end page (answer.ts): only ever proposed; code checks every word before it is shown. */
+  answer?(input: AnswerInput): Promise<AnswerReply>;
 }
 
 /** Something about the run that should be shown as it happens. */

@@ -115,7 +115,7 @@ describe("which write is the save, and when a refused one counts (pure)", () => 
     const fav = (late?: true) => req({ seq: 1, path: "/api/favourite", status: 500, failed: "status 500", ...(late ? { late } : {}) }, '{"trip":"lisbon"}');
     assert.match(refusedWrite({ list: [fav(), fav(true), fav(true)], elsewhere: [], navs: [] }) ?? "", /favourite answered status 500/);
     // The same address written before any press: the page's own timer.
-    assert.equal(refusedWrite({ list: [fav(), fav(true), fav(true)], elsewhere: [], navs: [], early: new Set([" POST /api/favourite"]) }), undefined);
+    assert.equal(refusedWrite({ list: [fav(), fav(true), fav(true)], elsewhere: [], navs: [], early: [fav()] }), undefined);
     // Every one sent after the press's action was over, or one answered ok: a poll or heartbeat.
     assert.equal(refusedWrite({ list: [fav(true), fav(true), fav(true)], elsewhere: [], navs: [] }), undefined);
     const ok = req({ seq: 1, path: "/api/favourite", status: 200, late: true }, '{"trip":"lisbon"}');

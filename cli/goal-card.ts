@@ -21,22 +21,26 @@ export type CardSource = "saved" | "cached" | "ai" | "asked again" | "code";
 /** The card cache's file in the output folder. */
 export const cardCacheFor = (outDir: string) => join(outDir, CARD_CACHE);
 
-function parseJson(text: string): unknown {
+/** An AI's JSON answer, a ```json fence around it aside. */
+export function parseJson(text: string): unknown {
   return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
 }
 
-/** The output folder's .gitignore leaves the card cache out (only adds a line). */
-export function ignoreCardCache(outDir: string): void {
+/** The output folder's .gitignore leaves `name` out (only adds a line): a cache kept only for reuse. */
+export function ignoreInOut(outDir: string, name: string): void {
   try {
     mkdirSync(outDir, { recursive: true });
     const file = join(outDir, ".gitignore");
     const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-    if (text.split(/\r?\n/).some((l) => l.trim().replace(/^\//, "") === CARD_CACHE)) return;
-    appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${CARD_CACHE}\n`);
+    if (text.split(/\r?\n/).some((l) => l.trim().replace(/^\//, "") === name)) return;
+    appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}${name}\n`);
   } catch {
     // a folder that can't be written: the cache is only for reuse
   }
 }
+
+/** The output folder's .gitignore leaves the card cache out (only adds a line). */
+export const ignoreCardCache = (outDir: string) => ignoreInOut(outDir, CARD_CACHE);
 
 /** The AI's one ask for a card: the goal alone, never the page. */
 export const cardAsk = (ai: Pick<Ai, "ask">, goal: string) => async (problem?: string) => parseJson((await ai.ask(GOAL_CARD_SYSTEM, cardQuestion(goal, problem), GOAL_CARD_SCHEMA)).text);

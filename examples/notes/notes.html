@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><title>My notes - Pebble Notes</title></head><body>
+<h1>My notes</h1><nav><a href="/">Home</a></nav>
+<label for="n">New note</label> <input id="n" placeholder="Type a note"> <button id="add">Add note</button>
+<ul id="list"></ul>
+<script>document.getElementById('add').onclick=()=>{const v=document.getElementById('n').value.trim();if(!v)return;const li=document.createElement('li');li.textContent=v;document.getElementById('list').appendChild(li);document.getElementById('n').value='';};</script>
+</body></html>

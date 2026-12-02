@@ -2,7 +2,7 @@
  * Editing a test in plain words, at the terminal (viewedit.ts does the reading and the guards):
  *
  *   - the Keep/Edit moment of a run, right after the planned view prints and before the first action
- *     ("Enter = keep and run, e = edit, q = quit"), only on a terminal: never with --json, in CI or in a pipe;
+ *     ("Enter run · e edit · q quit"), only on a terminal: never with --json, in CI or in a pipe;
  *   - `test edit <name|file>`: the saved test opened in $EDITOR, or `--view <file>` (an edited view read from a
  *     file, for a run with no one to ask). A loosened check needs the typed word "weaker" at a terminal; off one
  *     it is refused unless --accept-weaker, and in CI always.
@@ -71,11 +71,12 @@ export function askLine(question: string, input: NodeJS.ReadableStream, output: 
 }
 
 /** The Keep/Edit moment's talk at a real terminal: lines asked on stdin, said on `out`, the editor started for real. */
-export function terminalIO(o: { input?: NodeJS.ReadableStream; out: NodeJS.WritableStream; env?: NodeJS.ProcessEnv; run?: RunEditor; mask?: (s: string) => string }): KeepEditIO {
+export function terminalIO(o: { input?: NodeJS.ReadableStream; out: NodeJS.WritableStream; env?: NodeJS.ProcessEnv; run?: RunEditor; mask?: (s: string) => string; paint?: (s: string) => string }): KeepEditIO {
   const input = o.input ?? process.stdin;
   const mask = o.mask ?? ((s: string) => s);
+  const paint = o.paint ?? ((s: string) => s);
   return {
-    ask: (q) => askLine(`  ${q}`, input, o.out),
+    ask: (q) => askLine(`   ${paint(q)}`, input, o.out),
     say: (lines) => {
       for (const l of lines) o.out.write(l ? `  ${safe(mask(l), 2000)}\n` : "\n");
     },

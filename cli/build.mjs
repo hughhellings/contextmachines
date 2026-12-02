@@ -132,8 +132,8 @@ async function main() {
   copyFileSync(snippet, `${out}/snippet.min.js`);
   // What init offers to put in a project: it looks for them beside the bundle.
   cpSync(here("../skills/contextmachines"), `${out}/skills/contextmachines`, { recursive: true });
-  mkdirSync(`${out}/examples/github-action`, { recursive: true });
-  copyFileSync(here("../examples/github-action/contextmachines.yml"), `${out}/examples/github-action/contextmachines.yml`);
+  // The workflows people copy: the product diff, and the guides checked on every pull request and deploy.
+  cpSync(here("../examples/github-action"), `${out}/examples/github-action`, { recursive: true });
   // The guided start's workflow, after a yes: the saved tests on every pull request.
   copyFileSync(here("../action/ci/workflows/contextmachines-pr.yml"), `${out}/examples/github-action/contextmachines-tests.yml`);
   for (const file of ["LICENSE", "NOTICE"]) copyFileSync(here(`./${file}`), `${out}/${file}`);
@@ -144,7 +144,8 @@ async function main() {
   writeFileSync(`${out}/package.json`, `${JSON.stringify({
     name: values.name,
     version: values.version,
-    description: "Test any web app with one sentence: a real browser does the steps and you get PASS, FAIL or NOT SURE, with a video and a report. Also learns your own app and hands your coding agent a fix list. Bring your own AI.",
+    // The pitch is written once, in cli/package.json: npm's page never says what the README doesn't.
+    description: own.description,
     license: "Apache-2.0",
     author: "Hugh Hellings",
     type: "module",
@@ -155,7 +156,7 @@ async function main() {
     repository: { type: "git", url: `git+https://github.com/${REPO}.git`, directory: DIRECTORY },
     homepage: `https://github.com/${REPO}#readme`,
     bugs: { url: `https://github.com/${REPO}/issues` },
-    keywords: ["testing", "e2e-testing", "qa", "test-automation", "ai-testing", "browser-testing", "playwright", "smoke-test", "regression-testing", "coding-agent", "claude-code", "codex", "mcp", "github-action", "ux"],
+    keywords: ["ask", "answers", "guide", "how-to", "ai-agents", "mcp", "mcp-server", "coding-agent", "claude-code", "codex", "website", "browser", "playwright", "e2e-testing", "browser-testing", "github-action"],
     files: ["bin.mjs", "contextmachines.mjs", "sdk.mjs", "sdk-brain.mjs", "snippet.min.js", "skills", "examples", THIRD_PARTY, ...shipped],
     // The release lines CI tests on: 22, 24 and 26.
     engines: { node: ">=22" },

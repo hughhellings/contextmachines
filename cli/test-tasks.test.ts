@@ -25,7 +25,7 @@ import type { Ai } from "./ai.ts";
 import { colors, pickKey, pickList } from "./term.ts";
 import { ACT_SYSTEM, PLAN_SYSTEM, VISITOR_LINE } from "./test-command.ts";
 import { suiteSummary, TEST_EXIT } from "./test-command.ts";
-import { endsOnSite, explorePage, namesNotShown, pageName, parsePick, readSuggested, runFromUrl, savedGoals, stuckAcross, SUGGEST_SYSTEM, suggestedPathFor, suggestQuestion, suggestTasks, taskCounts, tasksExit, tasksFrom, writeSuggested, type TaskEntry, type UrlOptions } from "./test-tasks.ts";
+import { endsOnSite, explorePage, namesNotShown, pageName, parsePick, QUESTIONS_LINE, QUESTIONS_MAX, readSuggested, runFromUrl, savedGoals, stuckAcross, SUGGEST_SYSTEM, suggestedPathFor, suggestQuestion, suggestTasks, taskCounts, tasksExit, tasksFrom, writeSuggested, type TaskEntry, type UrlOptions } from "./test-tasks.ts";
 
 // ---------------------------------------------------------------------------------------------
 // The sites: a visitor's site with a cookie banner, a search, a video, nav pages, a sign-in and a
@@ -484,6 +484,36 @@ describe("the tasks suggested", () => {
     });
   });
 
+  describe("questions, beside the tasks", () => {
+    const look: SiteLook = { url: "https://shop.example/", host: "shop.example", home: { url: "https://shop.example/", title: "Corner Shop", headings: [], nav: [], search: [], buttons: [], video: false }, pages: [], ms: 1 };
+    it("are kept only where they read as a question, at most QUESTIONS_MAX, marked, after the tasks", () => {
+      const got = tasksFrom({ tasks: [{ goal: "Open the first article from the home page", area: "article" }], questions: ["How much is the cheapest plan?", "Open the pricing page", "What are the opening hours?", "When is the shop open?"] }, { questions: true });
+      assert.deepEqual(got, [
+        { goal: "Open the first article from the home page", area: "article" },
+        { goal: "How much is the cheapest plan?", area: "question", question: true },
+      ], "a question past QUESTIONS_MAX is left, and one that isn't a question is dropped, never run as a test");
+      assert.equal(QUESTIONS_MAX, 2);
+      assert.equal(tasksFrom({ tasks: [], questions: ["What is the admin password?", "How much is the cheapest plan?"] }, { questions: true }).length, 1, "the same deny list as a task's");
+      assert.deepEqual(tasksFrom({ tasks: [], questions: ["How much is the cheapest plan?"] }), [], "only where they were asked for");
+    });
+    it("survive the suggested file, so --pick runs them as questions", () => {
+      const listed = tasksFrom({ tasks: [], questions: ["How much is the cheapest plan?"] }, { questions: true });
+      assert.deepEqual(tasksFrom({ tasks: listed }), listed);
+    });
+    it("are asked for in the same call only when wanted; the plain ask is unchanged", async () => {
+      const asked: { system: string; schema: unknown }[] = [];
+      const ai = { async ask(system: string, _q: string, schema?: unknown) { asked.push({ system, schema }); return { text: JSON.stringify({ tasks: [{ goal: "Open the first article from the home page", area: "article" }], questions: ["How much is the cheapest plan?"] }) }; } };
+      assert.deepEqual((await suggestTasks(ai as never, look)).map((t) => t.goal), ["Open the first article from the home page"]);
+      assert.equal(asked[0]!.system, SUGGEST_SYSTEM);
+      const both = await suggestTasks(ai as never, look, [], { questions: true });
+      assert.deepEqual(both.map((t) => [t.goal, t.question ?? false]), [["Open the first article from the home page", false], ["How much is the cheapest plan?", true]]);
+      assert.equal(asked.length, 2, "one call gives both");
+      assert.equal(asked[1]!.system, `${SUGGEST_SYSTEM}\n${QUESTIONS_LINE}`);
+      assert.deepEqual((asked[1]!.schema as { required: string[] }).required, ["tasks", "questions"]);
+      assert.doesNotMatch(QUESTIONS_LINE, /shop|corner/i, "no site's words");
+    });
+  });
+
   it("--pick reads numbers and ranges from the list, and says what's wrong", () => {
     assert.deepEqual(parsePick("1,3", 5), [0, 2]);
     assert.deepEqual(parsePick("2-4", 5), [1, 2, 3]);
@@ -585,11 +615,13 @@ describe("a URL alone, end to end", () => {
     assert.ok(!ai.asked.some((a) => a.system === SUGGEST_SYSTEM));
     // Every actor ask was a visitor's.
     assert.ok(ai.asked.filter((a) => a.system === ACT_SYSTEM).every((a) => a.question.startsWith(VISITOR_LINE)));
-    assert.match(o.out.text, /✓ PASS +Search for river and open the first result · search · 2\/2 steps/);
-    assert.match(o.out.text, /✓ PASS +Open a calm river and play it · video · /);
-    assert.match(o.out.text, /Tests [^\n]*\n[\s\S]*FAIL +Open the videos page · Step 1 of 1/, "only the failure gets a box, after the line for them all");
-    assert.match(o.out.text, /Tests {2}2 passed · 1 failed · 0 not sure/);
-    assert.match(o.out.text, /Where people get stuck\n {4}· A consent wall stood in front of the site: answered with 'Reject all' \(task 1, and 2 more\)/);
+    assert.match(o.out.text, /\n {3}✓ Search for river and open the first result \d+\.\ds · saved\n/);
+    assert.match(o.out.text, /\n {3}✓ Open a calm river and play it \d+\.\ds · saved\n/);
+    assert.match(o.out.text, /\n {3}✗ Open the videos page \d+\.\ds\n {5}→ "Pricing" isn't on the page/);
+    assert.match(o.out.text, /Failed 1 ⎯+\n\n FAIL \[127\.0\.0\.1:\d+\] Open the videos page\nStep 1 of 1: Open the videos\n[\s\S]*\n {6}Tests {2}/, "only the failure gets a section, before the summary");
+    assert.doesNotMatch(o.out.text, / (FAIL|PASS) \[[^\]]*\] (Search for river|Open a calm river)/);
+    assert.match(o.out.text, /Tests {2}1 failed \| 2 passed \(3\)/);
+    assert.match(o.out.text, /Stuck {2}A consent wall stood in front of the site: answered with 'Reject all' \(task 1, and 2 more\)/);
     assert.ok(savedForHost(o.testsDir, sites.url));
     const saved = readSaved(savedPathFor(o.testsDir, "Search for river and open the first result", sites.url));
     assert.equal(saved.visitor, true);
@@ -605,7 +637,7 @@ describe("a URL alone, end to end", () => {
       await runFromUrl({ ...o, pick: "1,2,3" });
       assert.equal(asked.length, 1);
       assert.equal(asked[0]!.wanted, open);
-      assert.match(asked[0]!.report, /open-the-videos-page\/[^/]+\/report\.html$/);
+      assert.match(asked[0]!.report, /open-the-videos-page[\\/][^\\/]+[\\/]report\.html$/);
     }
   });
 
@@ -620,7 +652,7 @@ describe("a URL alone, end to end", () => {
     assert.equal(said.summary.passed, 1);
     assert.equal(said.summary.failed, 1);
     const page = join(process.cwd(), said.explore);
-    assert.match(said.explore, /runs\/127\.0\.0\.1-\d+-explore-\d{8}-\d{6}\/index\.html$/);
+    assert.match(said.explore, /runs[\\/]127\.0\.0\.1-\d+-explore-\d{8}-\d{6}[\\/]index\.html$/);
     const html = readFileSync(existsSync(page) ? page : said.explore, "utf8");
     assert.doesNotMatch(html, /<img src=x/);
     assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
@@ -800,7 +832,8 @@ describe("tasks not run, and passes that aren't plain", () => {
     const said = JSON.parse(json.text);
     assert.equal(said.ok, false);
     assert.equal(said.summary.notRun, 3);
-    assert.match(o.out.text, /Tests {2}0 passed · 0 failed · 0 not sure · 3 not run/);
+    assert.match(o.out.text, /Tests {2}3 not run \| 0 passed \(3\)/);
+    assert.match(o.out.text, /Not run {2}3 tasks: the 0\.5-minute budget ran out first \(--minutes for more\)/);
   });
 
   it("the site page names a page by its path when its title says nothing of its own, and says 1 step, not 1 steps", () => {

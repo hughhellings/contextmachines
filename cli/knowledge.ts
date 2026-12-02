@@ -225,6 +225,8 @@ export function notesNudge(result: { verdict: string; steps: { verdict: string; 
   const reason = result.steps.find((s) => s.verdict !== "passed" && s.verdict !== "skipped")?.reason ?? "";
   // A bot check, a sign-in code, a stop by the person: notes can't help those.
   if (/\b(bot check|captcha|CODE_|SMS_|AUTH_|SESSION|stopped by you|DEVICE_CHECK|BOT_CHECK)/i.test(reason)) return undefined;
+  // Nor a site that refused the test browser at its first page with a block page (botwall.ts blockPageWords).
+  if (/\brefused the test browser\b|\bACCESS_TOKEN_REQUIRED\b/.test(reason)) return undefined;
   // Nor a page that didn't load, a timeout, the browser's error page, or the AI that couldn't answer: no rule of the site did that.
   if (NOT_A_RULE.test(reason)) return undefined;
   if (/^SEED_DATA_MISSING\b/.test(reason)) return `${NOTES_NUDGE}: the site had nothing the form could use, so add it on the site first (the line above says what); if it has one already, name it in ${where}, in plain words, and run it again.`;

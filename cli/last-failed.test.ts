@@ -145,8 +145,8 @@ describe("contextmachines test --last-failed", () => {
     const exit = await runSuite({ lastFailed: true, outDir, testsDir, vars: {}, mask: (w) => w, ai: undefined, out, c: colors(false), json: false, signedOut: true, minutes: 1, maxActions: 5, allowHosts: [], headed: false, usage: (w) => (said.push(w), 2), couldNot: (w) => (said.push(w), 3) });
     assert.equal(exit, TEST_EXIT.couldNot, `${said.join("\n")}\n${out.text}`);
     assert.match(out.text, /1 saved test .*whose last run didn't pass \(of 2\)/);
-    assert.match(out.text, /search-for-mugs/);
-    assert.doesNotMatch(out.text, /open-the-cart/);
+    assert.match(out.text, /Search for mugs/);
+    assert.doesNotMatch(out.text, /Open the cart/);
   });
 });
 

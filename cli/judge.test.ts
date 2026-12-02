@@ -18,7 +18,8 @@ import type { Action, DecideInput, JudgeAnswer, JudgeInput, PlannedStep, StepRes
 import type { AskTiming } from "./ai.ts";
 import { shapeTest } from "./mcp-tools.ts";
 import { colors } from "./term.ts";
-import { ACT_SYSTEM, aiBrain, PLAN_SCHEMA, PLAN_SCHEMA_MEASURED, PLAN_SYSTEM, PLAN_SYSTEM_MEASURED, stepLine, stepNotes, suiteSummary } from "./test-command.ts";
+import { ACT_SYSTEM, aiBrain, PLAN_SCHEMA, PLAN_SCHEMA_MEASURED, PLAN_SYSTEM, PLAN_SYSTEM_MEASURED, suiteSummary } from "./test-command.ts";
+import { checksWords, stepLine, testLines } from "./run-tree.ts";
 import { junitXml } from "./test-junit.ts";
 import { testReportPage } from "./test-report.ts";
 import { uiPage } from "./ui-page.ts";
@@ -355,10 +356,12 @@ describe('"judged by AI" in all six places a judged pass is shown', () => {
   const c = colors(false);
 
   it("the terminal", () => {
-    assert.match(stepLine(step, c, 80), /✓ 1\s+Add both items.*judged by AI/);
-    assert.match(stepNotes(step, c).join("\n"), /judged by AI, not measured: 5 \+ 7 is 12/);
+    assert.match(stepLine(step, c, 80), /✓ do\s+Add both items .*· judged by AI$/);
+    assert.match(checksWords([result]) ?? "", /^1 judged by AI$/);
+    // In a run of several, where the steps aren't shown, the test's own line says it.
+    assert.match(testLines({ name: "add both", host: "localhost:1", result }, c, 100)[0]!, /· judged by AI$/);
     assert.match(suiteSummary({ passed: 1, failed: 0, notSure: 0, blocked: 0, couldNot: 0, judged: 1 }), /1 judged by AI/);
-    assert.doesNotMatch(stepLine({ ...step, judged: undefined }, c, 80), /judged/);
+    assert.doesNotMatch(stepLine({ ...step, judged: undefined, check: { kind: "text_visible", text: "£12.00" } }, c, 80), /judged/);
   });
   it("report.html, result.json and JUnit", () => {
     const html = testReportPage(result, { dir: "/tmp" });

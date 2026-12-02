@@ -31,14 +31,16 @@ describe("words the person gave", () => {
 });
 
 describe("the guided start's result lines", () => {
-  it("keep a pass's time on its first line, and say where each test ended", async () => {
-    const { resultLines } = await import("./start-command.ts");
+  it("keep a pass's time on its line, which never wraps, and give the link a goal asked for", async () => {
+    const { taskTree } = await import("./test-tasks.ts");
+    const { testLines } = await import("./run-tree.ts");
     const goal = 'Search for Frost the Rust YouTuber\'s channel by typing "Rust Frost" and open a result; the channel page shows its name.';
-    const entry = { task: { goal, area: "x" }, n: 1, ms: 29_500, result: { verdict: "pass", endUrl: "https://www.youtube.com/@frost", steps: [] } } as never;
-    const lines = resultLines(entry, colors(false), 70);
-    assert.match(lines[0]!, /29\.5s$/, "the time ends the first line");
-    assert.ok(lines.every((l) => l.length <= 70 + 4), lines.join("\n"));
-    assert.ok(lines.some((l) => /Ended on: https:\/\/www\.youtube\.com\/@frost/.test(l)));
+    const entry = (g: string) => ({ task: { goal: g, area: "x" }, n: 1, ms: 29_500, result: { goal: g, verdict: "pass", endUrl: "https://www.youtube.com/@frost", steps: [], ms: 29_500 } }) as never;
+    const lines = testLines(taskTree(entry(goal), "www.youtube.com"), colors(false), 70);
+    assert.match(lines[0]!, /29\.5s$/, "the time ends the line");
+    assert.ok(lines.every((l) => l.length <= 70), lines.join("\n"));
+    const asked = testLines(taskTree(entry("Find Frost the Rust YouTuber's channel and get me the link"), "www.youtube.com"), colors(false), 70);
+    assert.ok(asked.some((l) => /link https:\/\/www\.youtube\.com\/@frost/.test(l)), asked.join("\n"));
   });
 });
 

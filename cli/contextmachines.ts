@@ -12,7 +12,6 @@
  *   map.json     the same, as data
  *   screens/     a photo of each screen
  */
-import { spawn } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -31,6 +30,9 @@ import { AI_CHOICES, aiTotals, launcherUnreadable, pickAi, timedAi, type Ai, typ
 import { guardSpend, readCap, unattended } from "./providers/spend.ts";
 import { browserCommand, browserInstalled, INIT_ABOUT, INIT_EXIT_MEANINGS, INIT_OPTIONS, installBrowser, offersBrowser, readProjectConfig, runInit, saveAddress } from "./init.ts";
 import { noStartersWhy, startersFrom, writeStarters } from "../packages/scanner/src/tester/starters.ts";
+import { ASK_ABOUT, ASK_EXAMPLES, ASK_EXIT_MEANINGS, ASK_OPTIONS, ASK_USAGE } from "./ask-command.ts";
+import { GUIDE_ABOUT, GUIDE_EXAMPLES, GUIDE_EXIT_MEANINGS, GUIDE_OPTIONS, GUIDE_USAGE } from "./guide-command.ts";
+import { ACCEPT_USAGE, CHECK_EXIT_MEANINGS, CHECK_OPTIONS, CHECK_USAGE } from "./guide-check.ts";
 import { MCP_ABOUT, MCP_EXAMPLES, MCP_EXIT_MEANINGS, MCP_OPTIONS, MCP_SAFETY, MCP_TOOLS_HELP, MCP_USAGE } from "./mcp.ts";
 import { ACCOUNTS_ABOUT, ACCOUNTS_EXAMPLES, ACCOUNTS_EXIT_MEANINGS, ACCOUNTS_USAGE } from "./accounts-command.ts";
 import { runTestCommand, TEST_ABOUT, TEST_EXAMPLES, TEST_EXIT_MEANINGS, TEST_OPTIONS, TEST_SAFETY, TEST_USAGE, UI_ABOUT, UI_EXIT_MEANINGS, UI_OPTIONS } from "./test-command.ts";
@@ -38,11 +40,12 @@ import {
   badgeWords, behindSignIn, compare, deadStart, diff, filesToClear, FIX_FILE, fixDoc, fixLines, fixPhoto, goneSince, newSince, groupFindings, groupTargets, groupText, HOME, issueText, journeyHeadline, journeyLive, journeyMap, journeyTree, journeysNotWalked, keptNoMainAction, leftForAnotherSite, liveAddress, liveIssues, MANIFEST, MAP_SCHEMA, mayKeepDataHere, moreFixLines, fixRest, forPasting, nextLines, outInUse, jpegSize, type PhotoBoxes, photoName, plural,
   productDoc, productFile, PRODUCT_NEW, provenCount, publicUrl, redact, referredPhotos, reportPage, resultLines, rowLines, screenName, signUpIn, startUrl, stoppedFrom, summaryRows, usageWords, wallNext, whyNoJourneys, whyNothing, withLiveAddresses, writePrivate, type Fix, type Prediction, type ProductMap,
 } from "./report.ts";
-import { guidedWanted, START_ABOUT, START_EXIT_MEANINGS } from "./start-command.ts";
+import { guidedWanted, initOpensStart, initUrl, START_ABOUT, START_EXIT_MEANINGS } from "./start-command.ts";
 import { DOCTOR_ABOUT, DOCTOR_EXIT_MEANINGS } from "./doctor.ts";
 import { LIVE_MIN_COLUMNS, liveWanted, MOST_WIDTH, PARTS, RunScreen, type Group, type StepEnd } from "./run-screen.ts";
 import { AGENT_NAMES, agentHere, agentLaunch, clipboardFor, copyText, endMenu, fixPrompt, menuKeys, menuLine, onPath, openerFor, openFile, startAgent } from "./hand-off.ts";
 import { ask, colors, colorWanted, columnsOf, confirm, ignoreBrokenPipes, inForeground, keyWanted, linked, linksWanted, padTo, rule, safe, seconds, suggest, visibleWidth, waitForKey, wrapItems, wrapTo, type Colors } from "./term.ts";
+import { homeShort as homeOf } from "./where.ts";
 
 ignoreBrokenPipes();
 
@@ -161,12 +164,14 @@ const COMMON_FLAGS: Record<string, Flag> = {
   version: { type: "boolean", short: "v", group: "Other", help: "show the version" },
 };
 const COMMANDS = {
-  start: { usage: "start", short: "the guided start: your site, your AI, then your first tests run", summary: "the guided start, also what plain npx contextmachines opens in a terminal: your site, your AI, pick what a visitor can do there, and see each test pass or fail", flags: {}, examples: ["npx contextmachines", "npx contextmachines start"] },
+  start: { usage: "start", short: "the same first run as init, with no options: plain npx contextmachines opens it", summary: "the guided first run, as init in a terminal, taking no options; also what plain npx contextmachines opens in a terminal: your site, your AI, one thing a visitor would ask or do there, its result with the report that proves it, then your coding agent", flags: {}, examples: ["npx contextmachines", "npx contextmachines start"] },
+  ask: { usage: ASK_USAGE, short: "ask any site: a proven answer, or a proven step-by-step guide", summary: "ask any site a question or how to do something: a proven answer, or a proven step-by-step guide", flags: {}, examples: ASK_EXAMPLES },
+  guide: { usage: GUIDE_USAGE, short: "a step-by-step guide from the live site: guide \"how to …\" --url <site>", summary: "a step-by-step guide for your app, written from the live site and proven there: guide.md, guide.html and a photo per step with the control highlighted", flags: {}, examples: GUIDE_EXAMPLES },
   test: { usage: TEST_USAGE, short: "test a site with one sentence: test \"<goal>\" --url <site>", summary: "test any web app with one sentence: a browser does the steps, each passes only when its check is measured; PASS or FAIL, a video and a report", flags: {}, examples: TEST_EXAMPLES },
-  ui: { usage: "ui [--url <address>] [--no-open]", short: "the tester as a local app in your browser", summary: "the tester as a local app: put in a site, describe a test as steps you can edit, watch each run beside the live browser, then its video, the runs history and the issues found", flags: {}, examples: ["npx contextmachines ui", "npx contextmachines ui --url https://en.wikipedia.org --no-open"] },
-  mcp: { usage: MCP_USAGE, short: "the tester as an MCP server for your coding agent", summary: "the tester as an MCP server for your coding agent: run a test from one sentence and read the verdict, signed out, one at a time", flags: {}, examples: MCP_EXAMPLES },
+  ui: { usage: "ui [--url <address>] [--no-open]", short: "a local app in your browser to test a site", summary: "a local app in your browser: put in a site, describe a test as steps you can edit, watch each run beside the live browser, then its video, the runs history and the issues found", flags: {}, examples: ["npx contextmachines ui", "npx contextmachines ui --url https://en.wikipedia.org --no-open"] },
+  mcp: { usage: MCP_USAGE, short: "an MCP server, so your coding agent can ask, guide and test", summary: "an MCP server for your coding agent: ask a site a question, write a step-by-step guide or run a test from one sentence, and read what was proven, signed out, one at a time", flags: {}, examples: MCP_EXAMPLES },
   accounts: { usage: ACCOUNTS_USAGE, short: "the test accounts a run signs in as", summary: "the test accounts a run signs in as: store a password or code secret (never printed), mark a site as yours, or sign in once yourself so later runs reuse the session", flags: {}, examples: ACCOUNTS_EXAMPLES },
-  init: { usage: "init [--yes] [--url <address>]", short: "set up this project: your app, your AI and your coding agents", summary: "set this folder up: finds your app and where it runs, which AI reads it, and the map for your coding agent", flags: {}, examples: ["npx contextmachines init", "npx contextmachines init --yes --url http://localhost:3000"] },
+  init: { usage: "init [--yes] [--url <address>]", short: "the guided first run, then sets up your coding agent", summary: "the guided first run: your site, your AI, then a question answered or a how-to guided and proven there, then your coding agent set up to use it; with --yes, the setup alone", flags: {}, examples: ["npx contextmachines init", "npx contextmachines init --url http://localhost:3000", "npx contextmachines init --yes --url http://localhost:3000"] },
   learn: {
     usage: "learn <url> [options]",
     short: "explore a site and write FIX.md, what to fix and where",
@@ -184,7 +189,7 @@ const COMMANDS = {
   doctor: { usage: "doctor", short: "check this machine is ready to test, without starting anything", summary: DOCTOR_ABOUT, flags: {}, examples: ["npx contextmachines doctor"] },
 } as const;
 /** The main help's first group: what a new person runs. The rest go under More. */
-const MAIN_COMMANDS: readonly Command[] = ["start", "test", "init"];
+const MAIN_COMMANDS: readonly Command[] = ["init", "start", "ask", "guide", "test"];
 type Command = keyof typeof COMMANDS;
 const ALL_FLAGS = { ...LEARN_FLAGS, ...DIFF_FLAGS, ...COMMON_FLAGS };
 const TRY_LEARN = "npx contextmachines learn https://yourapp.com";
@@ -235,12 +240,39 @@ function help(command?: Command): string {
     paragraph(MCP_SAFETY);
     section("Examples");
     for (const e of COMMANDS.mcp.examples) lines.push(`  ${c.dim("$")} ${e}`);
+  } else if (command === "ask") {
+    // ask reads its own options; its help is laid out as every command's.
+    lines.push(...wrapTo(ASK_ABOUT, cols - 2));
+    section("Usage");
+    lines.push(`  npx contextmachines ${COMMANDS.ask.usage}`);
+    section("Options");
+    table(ASK_OPTIONS, c.cyan);
+    section("Safety");
+    paragraph(TEST_SAFETY);
+    section("Examples");
+    for (const e of COMMANDS.ask.examples) lines.push(`  ${c.dim("$")} ${e}`);
+  } else if (command === "guide") {
+    // guide reads its own options; its help is laid out as every command's.
+    lines.push(...wrapTo(GUIDE_ABOUT, cols - 2));
+    section("Usage");
+    lines.push(`  npx contextmachines ${COMMANDS.guide.usage}`, `  npx contextmachines ${CHECK_USAGE}`, `  npx contextmachines ${ACCEPT_USAGE}`);
+    section("Options");
+    table(GUIDE_OPTIONS, c.cyan);
+    section("Check again");
+    lines.push(...wrapTo("guide check replays each guide's saved test with no AI: still works (its photos and Proven line refreshed), changed (a redraft in its draft/ folder, with the steps old and new, until guide accept takes it), or broken at step N (the guide left as it is). A guide is never overwritten by a check. In CI, guide check --all fails the job when a guide is broken: examples/github-action/contextmachines-guides.yml in the package is the GitHub workflow.", cols - 2));
+    table(CHECK_OPTIONS, c.cyan);
+    section("Safety");
+    paragraph(TEST_SAFETY);
+    lines.push("");
+    paragraph("A guide's photos mask personal data too (email addresses, phone numbers, avatars), and a photo that can't be masked isn't kept. A last press that can't be taken back is shown, highlighted, and never made.");
+    section("Examples");
+    for (const e of COMMANDS.guide.examples) lines.push(`  ${c.dim("$")} ${e}`);
   } else if (command === "start") {
     lines.push(...wrapTo(START_ABOUT, cols - 2));
     section("Usage");
     lines.push("  npx contextmachines", `  npx contextmachines ${COMMANDS.start.usage}`);
     section("Keys");
-    table([["↑/↓", "move"], ["Space", "pick a test (or unpick it)"], ["Enter", "answer, or run what's picked"], ["Esc, Ctrl-C", "stop: says what was kept"]], c.cyan);
+    table([["↑/↓", "move"], ["Enter", "answer, or run the thing picked"], ["Space", "tick or untick, in a list with boxes"], ["Esc, Ctrl-C", "stop: says what was kept"]], c.cyan);
     section("Examples");
     for (const e of COMMANDS.start.examples) lines.push(`  ${c.dim("$")} ${e}`);
   } else if (command === "doctor") {
@@ -315,8 +347,8 @@ function help(command?: Command): string {
     for (const e of spec.examples) lines.push(`  ${c.dim("$")} ${e}`);
   } else {
     // One line a command, the three a new person runs first: each command's own help has the rest.
-    lines.push("Tests any web app with one sentence, and hands your coding agent what to fix.");
-    lines.push("", `${c.bold("Usage:")} npx contextmachines <command>   ${c.dim("(plain npx contextmachines in a terminal opens start)")}`);
+    lines.push("Ask any website how it works or how to do something, and get an answer or a guide proven on the live site.");
+    lines.push("", `${c.bold("Usage:")} npx contextmachines <command>   ${c.dim("(new here? npx contextmachines init)")}`);
     const width = Math.max(...Object.keys(COMMANDS).map((name) => name.length));
     section("Start here");
     table(MAIN_COMMANDS.map((name) => [name, COMMANDS[name].short]), c.cyan, width);
@@ -327,7 +359,11 @@ function help(command?: Command): string {
   // Each command ends in its own ways: listed under its own help, not one command's table for all.
   if (command) {
     section("Exit codes");
-    table((command === "diff" ? DIFF_EXIT_MEANINGS : command === "init" ? INIT_EXIT_MEANINGS : command === "test" ? TEST_EXIT_MEANINGS : command === "ui" ? UI_EXIT_MEANINGS : command === "mcp" ? MCP_EXIT_MEANINGS : command === "accounts" ? ACCOUNTS_EXIT_MEANINGS : command === "start" ? START_EXIT_MEANINGS : command === "doctor" ? DOCTOR_EXIT_MEANINGS : EXIT_MEANINGS).map(([code, meaning]) => [String(code), meaning]));
+    table((command === "diff" ? DIFF_EXIT_MEANINGS : command === "init" ? INIT_EXIT_MEANINGS : command === "test" ? TEST_EXIT_MEANINGS : command === "ui" ? UI_EXIT_MEANINGS : command === "mcp" ? MCP_EXIT_MEANINGS : command === "guide" ? GUIDE_EXIT_MEANINGS : command === "ask" ? ASK_EXIT_MEANINGS : command === "accounts" ? ACCOUNTS_EXIT_MEANINGS : command === "start" ? START_EXIT_MEANINGS : command === "doctor" ? DOCTOR_EXIT_MEANINGS : EXIT_MEANINGS).map(([code, meaning]) => [String(code), meaning]));
+    if (command === "guide") {
+      section("Exit codes for guide check and accept");
+      table(CHECK_EXIT_MEANINGS.map(([code, meaning]) => [String(code), meaning]));
+    }
   }
   section("Environment");
   // diff compares two files and asks no AI: its help shouldn't suggest it wants a key.
@@ -347,22 +383,18 @@ function help(command?: Command): string {
   return lines.join("\n");
 }
 
+// init for a person at a terminal (alone, or with only an address): the guided first run, the coding-agent
+// step after its result. Anything else (--yes, a pipe, CI, a coding agent) is init's own setup, below.
+if (process.argv[2] === "init" && initOpensStart(process.argv.slice(3), { input: process.stdin, output: process.stdout })) {
+  await browserFirst([]);
+  const { liveStartDeps, runStart } = await import("./start-command.ts");
+  const given = initUrl(process.argv.slice(3));
+  await exitWhenWritten(await runStart({ ...liveStartDeps(VERSION), init: true, ...(given ? { givenUrl: given } : {}) }));
+}
+
 // init parses its own words and asks its own questions, so it goes before the flags of learn and diff.
 if (process.argv[2] === "init" || (process.argv[2] === "help" && process.argv[3] === "init")) {
-  // Not spawnSync: a dev server init started has to keep being looked after while this runs. Ctrl-C
-  // reaches the run on its own, which writes what it learned, and init then stops that server.
-  const learn = (url: string) =>
-    new Promise<number>((done) => {
-      const wait = () => {};
-      process.on("SIGINT", wait);
-      const child = spawn(process.execPath, [process.argv[1]!, "learn", url], { stdio: "inherit" });
-      child.on("error", () => done(EXIT.couldNot));
-      child.on("close", (code) => {
-        process.off("SIGINT", wait);
-        done(code ?? EXIT.couldNot);
-      });
-    });
-  await exitWhenWritten(await runInit(process.argv[2] === "help" ? ["--help"] : process.argv.slice(3), { learn, help: () => help("init") }));
+  await exitWhenWritten(await runInit(process.argv[2] === "help" ? ["--help"] : process.argv.slice(3), { help: () => help("init") }));
 }
 
 /** test, ui and accounts setup need the browser as learn does: on a first run in a terminal, its download is offered first (one yes). */
@@ -388,10 +420,24 @@ if (process.argv[2] === "ui" && process.argv[3] !== "--help" && process.argv[3] 
   await exitWhenWritten(await runTestCommand(["--ui", ...process.argv.slice(3)], { help: () => help("ui") }));
 }
 
-// mcp: the tester as an MCP server on stdio. Before anything else can write to stdout, which carries only JSON-RPC.
+// mcp: an MCP server on stdio. Before anything else can write to stdout, which carries only JSON-RPC.
 if (process.argv[2] === "mcp" && process.argv[3] !== "--help" && process.argv[3] !== "-h") {
   const { runMcpCommand } = await import("./mcp.ts");
   await exitWhenWritten(await runMcpCommand(process.argv.slice(3), { help: () => help("mcp"), version: VERSION }));
+}
+
+// ask: a question gets a proven answer, "how to …" a proven guide (ask-command.ts).
+if (process.argv[2] === "ask" && process.argv[3] !== "--help" && process.argv[3] !== "-h") {
+  await browserFirst(process.argv.slice(3));
+  const { runAskCommand } = await import("./ask-command.ts");
+  await exitWhenWritten(await runAskCommand(process.argv.slice(3), { help: () => help("ask") }));
+}
+
+// guide: a step-by-step guide from the live site, written through the test path (guide-command.ts).
+if (process.argv[2] === "guide" && process.argv[3] !== "--help" && process.argv[3] !== "-h") {
+  await browserFirst(process.argv.slice(3));
+  const { runGuideCommand } = await import("./guide-command.ts");
+  await exitWhenWritten(await runGuideCommand(process.argv.slice(3), { help: () => help("guide") }));
 }
 
 // accounts: the project's test accounts, and their secrets, never printed.
@@ -929,10 +975,7 @@ const noCodeHere = !hasAppCode(codeRoot);
 let servedElsewhere: string | undefined;
 if (local) servedElsewhere = servedFromElsewhere(Number(start.port || 80), process.cwd(), await listeners().catch(() => []));
 /** A folder as the person knows it: their home folder as ~. */
-const homeShort = (path: string) => {
-  const home = homedir();
-  return home && (path === home || path.startsWith(`${home}${sep}`)) ? `~${path.slice(home.length)}` : path;
-};
+const homeShort = (path: string) => homeOf(path, homedir());
 /** Said at the first screen, once the address has answered: an address that doesn't answer is the thing to say first. */
 let codeWarned = false;
 const warnAboutCode = () => {
@@ -1214,6 +1257,7 @@ const savesSeen = scan.blockedWrites.length;
 const startShowed = {
   ...(scan.startTitle ? { title: scan.startTitle } : {}),
   ...(scan.startAsksSignIn ? { asksSignIn: true } : {}),
+  ...(scan.startBlockPage ? { blockPage: true } : {}),
 };
 // How the start page answered says why there is nothing to learn: an error status first, else the browser's own words.
 if (scan.pagesVisited.length === 0) {

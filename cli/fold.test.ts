@@ -5,11 +5,11 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { Browser, Page } from "playwright";
-import { allCaps, fold, foldLower, matchFor, nameQuery, textHas, wholeNameQuery, wordsPattern, wordsSource } from "../packages/scanner/src/tester/fold.ts";
+import { didYouMean, fold, foldLower, nameQuery, nearMiss, oneLetterApart, textHas, wholeNameQuery, withoutAccents, wordsPattern, wordsSource } from "../packages/scanner/src/tester/fold.ts";
 import { judgedOutcome, pageQuote } from "../packages/scanner/src/tester/judge.ts";
 import { compact, OPTIONS_KEPT, OPTIONS_LEAST, OPTIONS_MAX, optionsListedUnder } from "../packages/scanner/src/tester/observe.ts";
 import { optionChoiceProblem, optionListedForChoice } from "../packages/scanner/src/tester/dropdown.ts";
-import { cssWordsShown, nameStartsOnScreen, wholeName, wordsOnScreen } from "../packages/scanner/src/tester/check.ts";
+import { cssWordsShown, nameStartsOnScreen, wholeName, wordsInOne, wordsOnScreen } from "../packages/scanner/src/tester/check.ts";
 import { itemFacts, nativeOptionShown } from "../packages/scanner/src/tester/count-items.ts";
 import { launch } from "../packages/scanner/src/tester/record.ts";
 import { nativeSelectWords, planProblem } from "../packages/scanner/src/tester/run.ts";
@@ -28,19 +28,35 @@ describe("fold: quote and dash shapes alike, nothing else", () => {
   });
 });
 
-describe("matchFor and textHas: short or all-capital words are whole", () => {
-  it("which words are matched whole (case is never kept)", () => {
-    assert.equal(matchFor("MIT"), "words");
-    assert.equal(matchFor("GPL-3.0"), "words");
-    assert.equal(matchFor("EU"), "words");
-    assert.equal(matchFor("OK"), "words");
-    assert.equal(matchFor("BEST PICTURE"), "words");
-    assert.equal(matchFor("Paid"), "words");
-    assert.equal(matchFor("1815"), "words");
-    assert.equal(matchFor("Order confirmed"), "anywhere");
-    assert.equal(matchFor("Prestations"), "anywhere");
-    assert.equal(allCaps("A"), false);
-    assert.equal(allCaps("USD/EUR"), true);
+describe("textHas: every check's words are whole", () => {
+  it("words of any length are never found inside longer ones", () => {
+    assert.equal(textHas("Theo Rivers, Co-Founder", "Theo River"), false);
+    assert.equal(textHas("Mike Riversworth, Director", "Rivers"), false);
+    assert.equal(textHas("Confirmation sent", "Confirm"), false);
+    assert.equal(textHas("Professional plan", "Professiona"), false);
+    assert.equal(textHas("Subscribed", "Subscribe"), false);
+    assert.equal(textHas("Prestations de l'assurance-emplois", "emploi"), false);
+  });
+  it("whole words still match beside punctuation, a mark or more words", () => {
+    assert.equal(textHas("Order confirmed.", "Order confirmed"), true);
+    assert.equal(textHas("Thank you!", "Thank you"), true);
+    assert.equal(textHas("Added to cart ✓", "Added to cart"), true);
+    assert.equal(textHas("Welcome back, Ann", "Welcome back"), true);
+    assert.equal(textHas("Theo Rivers, Co-Founder", "Theo Rivers"), true);
+  });
+  it("a name is never part of a longer hyphenated name, and a hyphen beside a number or space still bounds", () => {
+    assert.equal(textHas("Theo Rivers-Smith, Director", "Theo Rivers"), false);
+    assert.equal(textHas("Ann-Marie Lee, Director", "Marie Lee"), false);
+    assert.equal(textHas("Ann-Marie Lee, Director", "Ann-Marie Lee"), true);
+    assert.equal(textHas("Theo Rivers - Director", "Theo Rivers"), true);
+    assert.equal(textHas("COVID-19 rules", "COVID"), true);
+    assert.equal(textHas("Pre-order now", "order"), false);
+  });
+  it("a mark joined to a letter is part of the word, in any script that spaces its words", () => {
+    assert.equal(textHas("राम्या शर्मा", "राम"), false);
+    assert.equal(textHas("राम शर्मा", "राम"), true);
+    assert.equal(textHas("नमस्ते दुनिया", "नमस्ते"), true);
+    assert.equal(textHas("ยินดีต้อนรับสู่กรุงเทพ", "สู่"), true);
   });
   it("a short token is never found inside a longer word", () => {
     assert.equal(textHas("Submit your form", "MIT"), false);
@@ -70,8 +86,8 @@ describe("matchFor and textHas: short or all-capital words are whole", () => {
     assert.equal(textHas("SUBMIT", "MIT"), false);
   });
   it("the pattern only bounds an edge that is a letter or digit", () => {
-    assert.equal(wordsPattern("£", "words").source, "£");
-    assert.match(wordsPattern("MIT", "words").source, /^\(\?<!/);
+    assert.equal(wordsPattern("£").source, "£");
+    assert.match(wordsPattern("MIT").source, /^\(\?<!/);
   });
   it("words of a script written without spaces are found inside a sentence; other letters still bound them", () => {
     assert.equal(textHas("東京へようこそ", "東京"), true);
@@ -95,6 +111,41 @@ describe("matchFor and textHas: short or all-capital words are whole", () => {
     assert.equal(textHas("Price £45¹", "£451"), false);
     assert.equal(textHas("Area 20 m²", "20 m"), true);
     assert.equal(textHas("H₂O", "H2O"), false);
+  });
+});
+
+describe("nearMiss: the page's words a letter off the wanted ones", () => {
+  const page = "Our Team. Anne Example, Director. Theo Exampleton, Co-Founder and Board Advisor. Professional plan £299 a year.";
+  it("a name or word one letter off is said as the page writes it", () => {
+    assert.equal(nearMiss(page, "Theo Exampleto"), "Theo Exampleton");
+    assert.equal(nearMiss(page, "Theo Examplton"), "Theo Exampleton");
+    assert.equal(nearMiss(page, "Professonal"), "Professional");
+    assert.equal(nearMiss(page, "Co-Funder"), "Co-Founder");
+    assert.equal(nearMiss("Prestations de l'assurance-emplois", "assurance-emploi"), "assurance-emplois");
+  });
+  it("nothing when the words are there whole, or too far off", () => {
+    assert.equal(nearMiss(page, "Theo Exampleton"), undefined);
+    assert.equal(nearMiss(page, "Proffesional"), undefined);
+    assert.equal(nearMiss("Mike Riversworth, Director", "Rivers"), undefined);
+  });
+  it("numbers and words of 3 letters or fewer are never close", () => {
+    assert.equal(nearMiss(page, "£29"), undefined);
+    assert.equal(nearMiss(page, "Ann"), undefined);
+    assert.equal(nearMiss(page, "Pro"), undefined);
+    assert.equal(nearMiss("Plan 2025", "Plan 2024"), undefined);
+  });
+  it("a name asked about is said the same way everywhere, and its accents can be set aside to offer it", () => {
+    assert.equal(didYouMean("Theo Rivers"), `did you mean "Theo Rivers"?`);
+    assert.equal(withoutAccents("José García"), "Jose Garcia");
+    assert.notEqual(fold("José García"), fold("Jose Garcia"));
+  });
+  it("one letter apart: added, dropped, changed or two swapped", () => {
+    assert.equal(oneLetterApart("emploi", "emplois"), true);
+    assert.equal(oneLetterApart("teh", "the"), true);
+    assert.equal(oneLetterApart("cart", "card"), true);
+    assert.equal(oneLetterApart("cart", "cart"), false);
+    assert.equal(oneLetterApart("cart", "chart!"), false);
+    assert.equal(oneLetterApart("abcd", "axcy"), false);
   });
 });
 
@@ -243,12 +294,17 @@ describe("in the page: the carried folds agree with fold.ts", () => {
     assert.equal(await page.evaluate(wordsOnScreen, "Prestations de l'assurance-emplois"), "");
     assert.equal(await page.evaluate(nameStartsOnScreen, "Rock 'n' roll"), "span");
   });
-  it("cssWordsShown matches whole words when asked", async () => {
+  it("cssWordsShown matches whole words", async () => {
     await page.setContent(`<style>.a::before{content:"Submit"}.b::before{content:"MIT licence"}</style><div class="a"></div><div class="b"></div>`);
-    assert.equal(await page.evaluate(cssWordsShown, { text: "MIT", how: "words" as const, ...wordsSource("MIT", "words") }), true);
+    assert.equal(await page.evaluate(cssWordsShown, wordsSource("MIT")), true);
     await page.setContent(`<style>.a::before{content:"Submit"}</style><div class="a"></div>`);
-    assert.equal(await page.evaluate(cssWordsShown, { text: "MIT", how: "words" as const, ...wordsSource("MIT", "words") }), false);
-    assert.equal(await page.evaluate(cssWordsShown, "mit"), true);
+    assert.equal(await page.evaluate(cssWordsShown, wordsSource("MIT")), false);
+  });
+  it("wordsInOne takes any quote or dash shape, as fold.ts does, and keeps whole words and hyphenated names", async () => {
+    await page.setContent(`<button>Prestations de l’assurance‑emploi</button><button>Rock ’n’ roll</button><p>Theo Rivers‑Smith</p>`);
+    for (const [want, held] of [["Prestations de l'assurance-emploi", true], ["Rock 'n' roll", true], [`Rock “n” roll`, false], ["assurance-emplois", false], ["Theo Rivers", false], ["Theo Rivers-Smith", true]] as const) {
+      assert.equal(await page.evaluate(wordsInOne, wordsSource(fold(want))), held, want);
+    }
   });
   it("a native option is shown while its select is; itemFacts says so with its label", async () => {
     await page.setContent(`<select id="s"><option>One</option><option hidden>Ghost</option><optgroup label="G" hidden><option>In group</option></optgroup></select><div hidden><select><option>Far</option></select></div><div role="listbox" style="display:none"><div role="option">Custom</div></div>`);

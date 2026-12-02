@@ -1,5 +1,6 @@
 /**
- * `npx contextmachines init`: a short guided setup for one project. It works the project out from
+ * `npx contextmachines init` with --yes, or where no person can answer at a terminal (in a terminal, init opens
+ * the guided first run instead: start-command.ts). A short setup for one project. It works the project out from
  * the folder (project.ts): which app, how it starts, where it's running, how people sign in. It asks
  * which AI to use and whether that AI may read the code, offers to give the coding agent the map,
  * says exactly which files it will touch, and touches nothing until the person says yes. Everything
@@ -41,17 +42,19 @@ const LEARN = "npx contextmachines learn";
 const EXIT = { done: 0, usage: 2, couldNot: 3, interrupted: 130 } as const;
 
 /** What init does, its options and its exit codes: the command's help lays them out as it does every command's (see InitOptions.help). */
-export const INIT_ABOUT = "Sets up this folder: it finds your app and where it runs, then asks which AI reads it, whether that AI may read your code, about the map for your coding agent, about setting up your coding agents (the MCP server in .mcp.json, .cursor/mcp.json or .codex/config.toml, and a skill), and about a check on every pull request. It shows every file it will touch and asks before writing any. If your app isn't running it offers to start your dev command, with one yes, and stops it again when it's done.";
+export const INIT_ABOUT = "In a terminal, init is the guided first run, the same as plain npx contextmachines: your site (checked that it loads; given with --url, it isn't asked) and the AI, then what you want to know or do there, in one box, with a few suggestions under it. A question gets an ANSWER only when the page's own words prove it; \"how to …\" gets a step-by-step guide, proven on the live site. Each runs as a signed-out visitor, with the report that proves it. Then, in a project, it offers to let your coding agent use it: the MCP server, the skill and a line in AGENTS.md or CLAUDE.md, ticked for the agents found here, and your address and AI in contextmachines.config.json. It lists every change and asks once before writing any; your own files keep what they hold. With --yes, or in CI or from a coding agent, it sets the folder up without running anything: it finds your app and where it runs, then the AI, your coding agents' files (the MCP server in .mcp.json, .cursor/mcp.json or .codex/config.toml, and a skill) and a check on every pull request, and shows every file before writing; --yes takes the defaults without asking. If your app isn't running there, it offers to start your dev command, with one yes, and stops it again when it's done.";
 export const INIT_OPTIONS: [string, string][] = [
-  ["--url <address>", "where your app runs (default: worked out from this folder)"],
+  ["--url <address>", "where your app runs (default: worked out from this folder); in a terminal, the guided run uses it without asking"],
   ["-y, --yes", "take the defaults without asking: the map, the skill and the MCP server for Claude Code (and for Cursor or Codex where their folder is here); no pull request check, no download, no run, no starting your app, and no reading your code (each of those needs a real yes)"],
   ["-h, --help", "show this help"],
 ];
 export const INIT_EXIT_MEANINGS: [number, string][] = [
-  [EXIT.done, "set up, already set up, or you answered no"],
+  [EXIT.done, "set up, already set up, or you answered no (the guided run: a proven answer, or a guide proven or walked)"],
+  [1, "the guided run: a question's run or a guide's route failed"],
   [EXIT.usage, "you typed something wrong, or there's no terminal to ask in and no --yes"],
-  [EXIT.couldNot, "a file couldn't be written"],
-  [EXIT.interrupted, "stopped with Ctrl-C"],
+  [EXIT.couldNot, "a file couldn't be written, or the guided run couldn't go on (no AI, the site didn't load)"],
+  [4, "the guided run: not proven (no answer the page proves, a guide not proven, or it wasn't run)"],
+  [EXIT.interrupted, "stopped with Esc or Ctrl-C"],
 ];
 /** The same, as plain text, for a caller that has no help of its own to lay it out with. */
 const USAGE = [
@@ -614,7 +617,7 @@ function agentOptions(cwd: string): MapOption[] {
   }));
   const skill = skillSource()
     ? [
-        ...(taken(join(cwd, SKILL_HOME)) ? [] : [{ value: "skill", label: `The skill, in ${SKILL_HOME}`, hint: "how to test with it", short: "the skill" }]),
+        ...(taken(join(cwd, SKILL_HOME)) ? [] : [{ value: "skill", label: `The skill, in ${SKILL_HOME}`, hint: "how to ask, guide and test with it", short: "the skill" }]),
         ...(taken(join(cwd, SKILL_LINK)) ? [] : [{ value: "skill-link", label: `Link it into ${SKILL_LINK}`, hint: "for Claude Code", short: "its link" }]),
       ]
     : [];
@@ -651,7 +654,7 @@ function planChanges(cwd: string, answers: Answers): { changes: Change[]; warnin
   if (saved && Object.entries(asked).some(([key, value]) => saved![key] !== value)) {
     const text = `${JSON.stringify({ ...saved, ...asked }, null, 2)}\n`;
     const exists = taken(at(CONFIG_FILE));
-    changes.push({ verb: exists ? "edit" : "create", path: CONFIG_FILE, why: "your setup for learn", apply: () => writeFileSync(at(CONFIG_FILE), text, exists ? {} : { flag: "wx" }) });
+    changes.push({ verb: exists ? "edit" : "create", path: CONFIG_FILE, why: "your site and AI", apply: () => writeFileSync(at(CONFIG_FILE), text, exists ? {} : { flag: "wx" }) });
   }
 
   for (const name of answers.map) {
@@ -737,12 +740,104 @@ function planChanges(cwd: string, answers: Answers): { changes: Change[]; warnin
   return { changes, warnings };
 }
 
+/** The coding-agent setup the guided start offers last, worked out and not yet written. */
+export interface AgentSetup {
+  /** One row a file, as the Changes list shows it. */
+  changes: { verb: string; path: string; why: string }[];
+  /** Files left as they are, and why: said, never fixed by force. */
+  warnings: string[];
+  /** Writes them, in order; stops at the first that can't be written. */
+  apply(): { applied: number; failed?: string };
+}
+
+/**
+ * What init --yes sets up for coding agents, for this site and AI: the config, the map line, the MCP
+ * server for Claude Code (and Cursor or Codex where their folder is here), the skill and its link, and
+ * the .gitignore lines. Never a pull request check, never a yes to reading code that wasn't given
+ * before. A file that's there only gains our line or entry; one that can't take it is left alone.
+ */
+export function agentSetupFor(dir: string, site: string, ai: string): AgentSetup {
+  const cwd = resolve(dir);
+  return setupOf(cwd, site, ai, mapOptions(cwd).map((option) => option.value), agentOptions(cwd).filter((option) => option.ticked !== false).map((option) => option.value));
+}
+
+/** The coding-agent step of the guided start: init's agent and map options in one list, and the changes for what's picked. */
+export interface AgentOffer {
+  /** Each thing it can set up; `short` is how it reads once picked, `agent` the coding agent an MCP entry is for. */
+  options: { value: string; label: string; hint?: string; short: string; ticked: boolean; agent?: string }[];
+  /** The coding agents found here (agentsFound), by name. */
+  found: string[];
+  /** The changes for the values picked, worked out and not yet written: the config and .gitignore lines come along. */
+  plan(chosen: readonly string[]): AgentSetup;
+}
+
+/**
+ * The coding agents found here, by name: Claude Code when it's signed in or its folder or CLAUDE.md is here, Cursor
+ * when its folder is, Codex when it's signed in or its folder is. Claude Code when none is.
+ */
+export function agentsFound(dir: string, signedIn: { claude?: boolean; codex?: boolean } = {}): string[] {
+  const here = (name: string) => taken(join(dir, name));
+  const found = [
+    ...(signedIn.claude || here(".claude") || here("CLAUDE.md") ? ["Claude Code"] : []),
+    ...(here(".cursor") ? ["Cursor"] : []),
+    ...(signedIn.codex || here(".codex") ? ["Codex"] : []),
+  ];
+  return found.length ? found : ["Claude Code"];
+}
+
+/**
+ * What the guided start offers once the first test has run: the MCP server for each coding agent (ticked only for those
+ * found here), the skill (ticked), its link for Claude Code (ticked with Claude Code) and the map line (ticked).
+ */
+export function agentOfferFor(dir: string, site: string, ai: string, signedIn: { claude?: boolean; codex?: boolean } = {}): AgentOffer {
+  const cwd = resolve(dir);
+  const found = agentsFound(cwd, signedIn);
+  const agents = agentOptions(cwd).map(({ value, label, hint, short }) => {
+    const target = MCP_TARGETS.find((t) => value === `mcp:${t.path}`);
+    const ticked = target ? found.includes(target.agent) : value !== "skill-link" || found.includes("Claude Code");
+    return { value, label, ...(hint ? { hint } : {}), short, ticked, ...(target ? { agent: target.agent } : {}) };
+  });
+  const map = mapOptions(cwd).map(({ value, label, short }) => ({ value: `map:${value}`, label, short, ticked: true }));
+  return {
+    options: [...agents, ...map],
+    found,
+    plan: (chosen) => setupOf(cwd, site, ai, chosen.filter((v) => v.startsWith("map:")).map((v) => v.slice(4)), chosen.filter((v) => !v.startsWith("map:"))),
+  };
+}
+
+/** The changes for these map lines and agent entries, as AgentSetup: worked out now, written by apply. */
+function setupOf(cwd: string, site: string, ai: string, map: string[], agents: string[]): AgentSetup {
+  let saved: ProjectConfig = {};
+  try {
+    saved = readProjectConfig(cwd);
+  } catch {
+    // planChanges says so, and leaves the file alone
+  }
+  const url = savedAddress(site);
+  const { changes, warnings } = planChanges(cwd, { url, ai, readCode: saved.readCode, app: undefined, map, agents, pullRequests: false });
+  return {
+    // The guided setup never runs learn, so the map the line points at may not be there yet: say who fills it.
+    changes: changes.map(({ verb, path, why }) => ({ verb, path, why: map.includes(path) && !taken(join(cwd, "contextmachines", "PRODUCT.md")) ? `${why} (filled in by ${LEARN})` : why })),
+    warnings,
+    apply: () => {
+      let applied = 0;
+      for (const change of changes) {
+        try {
+          change.apply();
+        } catch (error) {
+          return { applied, failed: `${change.path} (${(error as NodeJS.ErrnoException).code ?? "it failed"})` };
+        }
+        applied++;
+      }
+      return { applied };
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // The flow.
 
 export interface InitOptions {
-  /** Runs `learn` on the address, for the last question. Without it that question isn't asked. Its number is init's exit code. */
-  learn?: (url: string) => number | void | Promise<number | void>;
   cwd?: string;
   input?: NodeJS.ReadStream;
   output?: NodeJS.WriteStream;
@@ -757,13 +852,18 @@ export interface InitOptions {
  * this file is meant to be committed. Only the query and the login are looked at: what redact does to
  * a path is about what may be shown, not about secrets.
  */
-function addressProblem(typed: string): string | undefined {
+export function addressProblem(typed: string): string | undefined {
   const url = startUrl(typed);
   if (!url) return `"${safe(typed)}" isn't a web address: try ${DEFAULT_URL}`;
   const bare = new URL(url);
   bare.pathname = "/";
   if (publicUrl(bare) !== String(bare)) return "That address holds a sign-in or a token, and this file gets committed: leave it out here, and give it to learn on the command line";
   return undefined;
+}
+
+/** An address as the config keeps it: the config is committed, so one holding a sign-in or a token is kept to its origin. */
+export function savedAddress(site: string): string {
+  return addressProblem(site) ? new URL(startUrl(site)?.href ?? site).origin : addressOf(site);
 }
 
 const addressOf = (typed: string) => {
@@ -823,7 +923,7 @@ export async function runInit(args: readonly string[], options: InitOptions = {}
 
   let applied = false;
   try {
-    return await flow(cwd, givenUrl, Boolean(flags.yes), rail, probes, options.learn, () => (applied = true), (server) => (started = server));
+    return await flow(cwd, givenUrl, Boolean(flags.yes), rail, probes, () => (applied = true), (server) => (started = server));
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
     rail.end(c.yellow(applied ? "Stopped. The changes above stay; nothing else was done." : "Stopped; nothing was changed."));
@@ -863,6 +963,16 @@ async function answeringNow(project: Project, saved: ProjectConfig, found: reado
   }
   if (!notOurs(project.url) && (await probes.reachable(project.url))) return { url: project.url, hint: project.urlFrom ? `answering now, from ${project.urlFrom}` : "answering now" };
   return undefined;
+}
+
+/**
+ * The address of the app answering now from this folder, for the guided start's first choice; nothing when none is.
+ * Never the saved address: the start offers that itself.
+ */
+export async function answeringHere(dir: string, probes: Probes = LIVE_PROBES): Promise<string | undefined> {
+  const found = await probes.listeners().catch(() => [] as Listener[]);
+  const answering = await answeringNow(detectProject(resolve(dir), found), {}, found, probes).catch(() => undefined);
+  return answering ? addressOf(answering.url) : undefined;
 }
 
 /**
@@ -909,16 +1019,10 @@ async function whereItRuns(givenUrl: string | undefined, yes: boolean, rail: Rai
       rail.say(`! ${notFoundWords(project.dev.shown)}`, c.yellow);
     }
   }
-  const later = await rail.select("Nothing's answering yet. What now?", [{ value: false, label: "Type its address" }, { value: true, label: "Set up now, learn later", hint: "learn will offer to start it" }]);
-  if (later) {
-    const url = addressOf(fallback);
-    rail.answered(QUESTION, url, "Not running yet.");
-    return url;
-  }
   return addressOf(await rail.text(QUESTION, fallback, "Type the address, then Enter", addressProblem, answers));
 }
 
-async function flow(cwd: string, givenUrl: string | undefined, yes: boolean, rail: Rail, probes: Probes, learn: InitOptions["learn"], markApplied: () => void, onStarted: (server: Started) => void): Promise<number> {
+async function flow(cwd: string, givenUrl: string | undefined, yes: boolean, rail: Rail, probes: Probes, markApplied: () => void, onStarted: (server: Started) => void): Promise<number> {
   const { c } = rail;
   // Detection takes a moment, and the first question doesn't need it.
   const detecting = detectAi(probes);
@@ -934,11 +1038,7 @@ async function flow(cwd: string, givenUrl: string | undefined, yes: boolean, rai
   const project = detectProject(cwd, found);
   const lines = foundLines(project);
   if (lines.length) rail.answered("Found your project", ...lines);
-  let startedHere = false;
-  const url = await whereItRuns(givenUrl, yes, rail, project, saved, found, probes, (server) => {
-    startedHere = true;
-    onStarted(server);
-  });
+  const url = await whereItRuns(givenUrl, yes, rail, project, saved, found, probes, onStarted);
 
   // Which AI: an answer saved earlier stays the default and stays listed, even if its key isn't
   // set in this shell, or running init again would change it without being asked.
@@ -1050,32 +1150,11 @@ async function flow(cwd: string, givenUrl: string | undefined, yes: boolean, rai
     }
   }
 
-  // Plain `learn` only works once the address is saved: a broken config file was left alone.
-  const needsAddress = !readableAddress(cwd) ? ` ${publicUrl(url)}` : "";
-  if (learn && browser && !yes) {
-    const answers = await probes.reachable(url);
-    // A server from another folder answers too, and learning it would write its product into this project.
-    const someoneElses = servedElsewhere(url, project, found) && !startedHere;
-    const up = answers && !someoneElses;
-    const go = await rail.yesNo("Learn your app now?", up, up ? undefined : someoneElses ? `That's another folder's app at ${publicUrl(url)}, not this one: start yours first.` : `Nothing answers at ${publicUrl(url)} yet: start your app first.`);
-    if (go) {
-      rail.end(`Learning ${c.cyan(publicUrl(url))}`);
-      rail.print();
-      return (await learn(url)) ?? EXIT.done;
-    }
-  }
-
+  // The first test to run, with its address: learn is a command of its own.
+  const next = `npx contextmachines test "<what a visitor does>" --url ${publicUrl(url)}`;
   if (pullRequests) rail.say(`Then put your preview addresses in ${WORKFLOW}`, (line) => line.replace(WORKFLOW, c.cyan(WORKFLOW)));
-  rail.end(`Next: ${browser ? "" : `${command} && `}${LEARN}${needsAddress}`, (line) => (line.startsWith("Next: ") ? `Next: ${c.cyan(line.slice(6))}` : c.cyan(line)));
+  rail.end(`Next: ${browser ? "" : `${command} && `}${next}`, (line) => (line.startsWith("Next: ") ? `Next: ${c.cyan(line.slice(6))}` : c.cyan(line)));
   return EXIT.done;
-}
-
-function readableAddress(cwd: string): string | undefined {
-  try {
-    return readProjectConfig(cwd).url;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The download, with a spinner, so a minute of silence doesn't look like a hang. Ctrl-C ends it and the run. */

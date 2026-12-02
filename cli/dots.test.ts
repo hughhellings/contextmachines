@@ -9,12 +9,12 @@
 //
 // Measured four ways: in the page before every animation frame (every box that holds any part of a stored
 // value is drawn as dots, read back from its computed style); every live screencast frame, the videos at
-// 40 ms steps and the step photos by their pixels (each box's crop is nearer dots or an empty box than the
+// 40 ms steps and the step and action photos by their pixels (each box's crop is nearer dots or an empty box than the
 // value's own text, rendered apart as references); and leak.ts over every run folder and an export.
 // No AI, no network.
 //   node --test cli/dots.test.ts
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -578,7 +578,7 @@ describe("the leak gate: a sign-in shown live and recorded, its boxes as dots (e
     const px = await browser.newPage();
     await px.exposeBinding("__shot", async (src, w: number, h: number) => (await src.page.screenshot({ clip: { x: 0, y: 0, width: w, height: h } })).toString("base64"));
     await px.setViewportSize({ width: 1280, height: 800 });
-    const count = { live: 0, liveCrops: 0, video: 0, videoCrops: 0, photos: 0, photoCrops: 0 };
+    const count = { live: 0, liveCrops: 0, video: 0, videoCrops: 0, photos: 0, photoCrops: 0, actionPhotos: 0 };
     const classes: Record<string, number> = {};
     const leaks: string[] = [];
     const judge = async (where: string, crops: Crop[]) => {
@@ -644,11 +644,26 @@ describe("the leak gate: a sign-in shown live and recorded, its boxes as dots (e
           await judge(`${v.file.split("/").slice(-2).join("/")} at ${f.t.toFixed(2)} s`, crops);
         }
       }
-      // The step photos: every box that ever held a stored value on that run's pages.
+      // The photos. A step photo (the page after the step): every box that ever held a stored value on
+      // that run's pages. An action photo (taken just before a press, mid sign-in): every box that held one
+      // on the page it shows (the page's address when it was written), in the 3 s before and the state before those.
+      const allSamples = watched.flatMap((w) => w.samples).sort((a, b) => a.t - b.t);
+      const uniqOf = (samples: Sample[]) => {
+        const boxes = samples.flatMap((s) => s.boxes.filter((b) => b.s && holds(b.v, secrets)));
+        return [...new Map(boxes.map((b) => [`${b.r.join(",")}|${b.v}`, b])).values()];
+      };
+      const everyBox = uniqOf(allSamples);
       for (const [k, d] of [...signInDirs, ...testDirs].entries()) {
-        const boxes = watched.flatMap((w) => w.samples).flatMap((s) => s.boxes.filter((b) => b.s && holds(b.v, secrets)));
-        const uniq = [...new Map(boxes.map((b) => [`${b.r.join(",")}|${b.v}`, b])).values()];
-        for (const p of readdirSync(d).filter((f) => /^step-\d+\.jpg$/.test(f))) {
+        for (const p of readdirSync(d).filter((f) => /^(step|action)-[\d-]+\.jpg$/.test(f))) {
+          let uniq = everyBox;
+          if (p.startsWith("action-")) {
+            const written = statSync(join(d, p)).mtimeMs;
+            const url = [...allSamples].reverse().find((s) => s.t <= written)?.url;
+            const there = allSamples.filter((s) => s.url === url);
+            const before = [...there].reverse().find((s) => s.t <= written - 3000);
+            uniq = uniqOf([...there.filter((s) => s.t > written - 3000 && s.t <= written), ...(before ? [before] : [])]);
+            if (uniq.length) count.actionPhotos++;
+          }
           count.photos++;
           count.photoCrops += uniq.length;
           await judge(`photo ${k}/${p}`, uniq.map((b) => ({ img: `data:image/jpeg;base64,${readFileSync(join(d, p)).toString("base64")}`, rect: b.r, value: b.v })));
@@ -659,6 +674,7 @@ describe("the leak gate: a sign-in shown live and recorded, its boxes as dots (e
     }
     assert.ok(count.live >= 3, `live frames with a stored value in a box: ${count.live}`);
     assert.ok(count.video >= 10, `video frames with a stored value in a box: ${count.video}`);
+    assert.ok(count.actionPhotos >= 2, `action photos with a stored value in a box: ${count.actionPhotos}`);
     assert.ok((classes.dots ?? 0) > 0, "dots were seen in the pixels");
     assert.deepEqual(leaks, [], "a frame showed a box's value as text");
 
@@ -798,7 +814,7 @@ describe("a code page whose slots show each digit as page text (input-otp style)
         counts.video++;
         judge(`video at ${f.t.toFixed(2)} s`, await slotCrops(px, f.img, rects));
       }
-      for (const p of readdirSync(dir).filter((f) => /^step-\d+\.jpg$/.test(f))) {
+      for (const p of readdirSync(dir).filter((f) => /^(step|action)-[\d-]+\.jpg$/.test(f))) {
         counts.photos++;
         judge(`photo ${p}`, await slotCrops(px, `data:image/jpeg;base64,${readFileSync(join(dir, p)).toString("base64")}`, rects));
       }

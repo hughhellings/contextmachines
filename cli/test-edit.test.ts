@@ -61,7 +61,7 @@ describe("keep or edit at the planned view", () => {
     const f = fake([""], []);
     assert.deepEqual(await keepOrEditPlanned(PLAN, { interactive: true, io: f.io }), { choice: "keep" });
     assert.equal(f.asked[0]!.trim(), KEEP_EDIT_PROMPT);
-    assert.equal(KEEP_EDIT_PROMPT, "Enter = keep and run, e = edit, q = quit");
+    assert.equal(KEEP_EDIT_PROMPT, "Enter run · e edit · q quit");
   });
   it("q quits before anything is done", async () => {
     assert.deepEqual(await keepOrEditPlanned(PLAN, { interactive: true, io: fake(["q"], []).io }), { choice: "quit" });

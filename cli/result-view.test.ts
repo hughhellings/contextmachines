@@ -1,13 +1,14 @@
 // The result of a `test` run in the terminal: four marks only, a box for what didn't pass (expected,
 // saw, where, what to do next) wrapped whole, a line for a PASS, links, the one-line footer, --quiet,
-// and the live line that is one row on a terminal and plain lines in a pipe.
+// and the live area that is redrawn on a terminal and says nothing in a pipe.
 //   node --test cli/result-view.test.ts
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { StepResult, TestEvent, TestResult } from "../packages/scanner/src/tester/types.ts";
 import { colors, visibleWidth } from "./term.ts";
-import { footerLine, howWords, linkLines, passLine, quietLine, shortAddress, testLine, verdictBox, verdictMark, verdictOf, verdictWord } from "./result-view.ts";
-import { Checklist, failureBoxes, openReport, stepBrief, stepLine } from "./test-command.ts";
+import { footerLine, howWords, linkLines, passLine, quietLine, shortAddress, verdictBox, verdictMark, verdictOf, verdictWord } from "./result-view.ts";
+import { sectionLines, stepLine, testLines } from "./run-tree.ts";
+import { Checklist, openReport } from "./test-command.ts";
 
 const c = colors(false);
 const step = (s: Partial<StepResult>): StepResult => ({ n: 1, title: "Open the docs", intent: "", check: { kind: "text_visible", text: "Pricing plans" }, verdict: "passed", actions: [], ms: 3500, at: 0, ...s }) as StepResult;
@@ -33,10 +34,10 @@ describe("the four marks", () => {
     assert.match(verdictWord("fail", on), /^\x1b\[1m/, "the word is bold");
   });
 
-  it("a step's line: its mark, number, title and time; a judged pass is green and says so", () => {
-    assert.match(stepLine(step({}), c, 80), /^ {2}✓ 1 {2}Open the docs +3\.5s$/);
-    assert.match(stepLine(step({ verdict: "blocked" }), c, 80), /^ {2}⊘ 1 /);
-    assert.match(stepLine(step({ judged: { by: "check", reason: "r", image: false } }), c, 80), /✓ 1 +Open the docs +judged by AI 3\.5s/);
+  it("a step's line: its mark, what it does, its time and how it was decided; a judged pass is green and says so", () => {
+    assert.equal(stepLine(step({}), c, 80), "     ✓ do    Open the docs 3.5s · measured");
+    assert.match(stepLine(step({ verdict: "blocked" }), c, 80), /^ {5}⊘ do {4}Open the docs/);
+    assert.equal(stepLine(step({ judged: { by: "check", reason: "r", image: false } }), c, 80), "     ✓ do    Open the docs 3.5s · judged by AI");
     assert.ok(!stepLine(step({ judged: { by: "check", reason: "r", image: false } }), colors(true), 80).includes("\x1b[33m"), "no amber on a pass");
   });
 });
@@ -90,10 +91,10 @@ describe("the verdict box", () => {
     assert.equal(shortAddress("https://example.com/"), "example.com");
   });
 
-  it("in a run of several, each box is named and links its report; a PASS has none", () => {
-    const lines = failureBoxes([{ name: "add-todo", result: failed, report: "/r/1/report.html" }, { name: "ok", result: result({}), report: "/r/2/report.html" }], c, 80, false, undefined).join("\n");
-    assert.match(lines, /FAIL {6}add-todo · Step 2 of 2/);
-    assert.match(lines, /Report {4}\/r\/1\/report\.html/);
+  it("in a run of several, each section is named and links its report; a PASS has none", () => {
+    const lines = sectionLines([{ name: "add-todo", host: "localhost:5173", result: failed, report: "/r/1/report.html" }, { name: "ok", host: "localhost:5173", result: result({}), report: "/r/2/report.html" }], c, 80, { shown: (p) => p }).join("\n");
+    assert.match(lines, /FAIL \[localhost:5173\] add-todo\nStep 2 of 2: Add a todo called milk/);
+    assert.match(lines, /❯ report \/r\/1\/report\.html/);
     assert.doesNotMatch(lines, /\/r\/2\//);
   });
 });
@@ -182,11 +183,11 @@ describe("a PASS, the links and the footer", () => {
   it("--quiet and a run of several: one line a test", () => {
     assert.equal(quietLine("open the docs", result({}), "r/report.html", c), "✓ PASS     open the docs · 25.0s · r/report.html");
     assert.equal(quietLine("add", failed, "r/report.html", c), "✗ FAIL     add · Step 2 of 2: Add a todo called milk · 25.0s · r/report.html");
-    assert.equal(testLine("open-the-docs", result({}), ["replayed, no AI"], c, ["localhost:3000"]), "  ✓ PASS     open-the-docs · localhost:3000 · 1/1 steps · 25.0s · replayed, no AI");
+    assert.deepEqual(testLines({ name: "open-the-docs", host: "localhost:3000", result: result({}), tail: ["replayed"] }, c, 80), ["   ✓ open-the-docs 25.0s · replayed"]);
   });
 });
 
-describe("the live line", () => {
+describe("the live area", () => {
   const events: TestEvent[] = [
     { type: "phase", words: "Planning the steps" },
     { type: "planned", steps: [{ title: "Open the docs", intent: "", check: { kind: "none" } }, { title: "See pricing", intent: "", check: { kind: "none" } }] as never, replay: false },
@@ -195,40 +196,37 @@ describe("the live line", () => {
     { type: "stepEnd", step: step({ ms: 1200 }) },
   ];
 
-  it("on a terminal is one row redrawn in place, with what the step is doing, then the step's line", () => {
+  it("on a terminal is redrawn in place: the site, the test and its clock, the step, what it's doing; erased at the end", () => {
     let text = "";
     const out = { write: (s: string) => ((text += s), true), columns: 80, isTTY: true } as unknown as NodeJS.WriteStream;
-    const list = new Checklist(out, c, true);
+    const list = new Checklist(out, c, true, { name: "open the docs and see pricing", host: "localhost:5173" });
     list.start("Opening the site");
     for (const e of events.slice(0, 4)) list.event(e);
     const frames = text.split("\x1b[0J").slice(1).map((f) => f.replace(/\x1b\[\?2026[hl]/g, ""));
-    const last = frames.at(-1)!;
-    assert.equal(last.split("\n").filter(Boolean).length, 1, "one live row, never a list of pending steps");
-    assert.match(last, /1 {2}Open the docs · Clicking on 'Docs' link/);
+    const last = frames.at(-1)!.split("\n");
+    assert.equal(last[0], " ❯ [localhost:5173]");
+    assert.match(last[1]!, /^ {3}└── open the docs and see pricing \d+\.\ds$/);
+    assert.equal(last[2], "       ↳ do Open the docs");
+    assert.equal(last[3], "         · Clicking on 'Docs' link");
+    assert.match(frames.at(-1)!, /Duration {2}\d+\.\ds/, "the time so far, pinned at the bottom");
+    assert.ok(!last.some((l) => /See pricing/.test(l)), "never a list of pending steps");
     list.event(events[4]!);
     list.stop();
-    assert.match(text, /✓ 1 {2}Open the docs +1\.2s\n/);
-    assert.doesNotMatch(text, /○/);
+    assert.doesNotMatch(text.split("\x1b[0J").at(-1)!, /Open the docs/, "the area is erased: the tree prints once, at the end");
   });
 
-  it("in a pipe: no spinner and no cursor moves; quiet says nothing", () => {
+  it("in a pipe: nothing drawn, no cursor moves, nothing said until the test ends", () => {
     let text = "";
     const out = { write: (s: string) => ((text += s), true), columns: 80, isTTY: false } as unknown as NodeJS.WriteStream;
     const list = new Checklist(out, c, false);
     list.start("Opening the site");
     for (const e of events) list.event(e);
-    assert.doesNotMatch(text, /\x1b|[⠋⠙⠹]/);
-    assert.match(text, /✓ 1 +Open the docs +1\.2s\n/);
-    let quiet = "";
-    const q = new Checklist({ write: (s: string) => ((quiet += s), true), columns: 80, isTTY: false } as unknown as NodeJS.WriteStream, c, false, { quiet: true });
-    q.start("Opening the site");
-    for (const e of events) q.event(e);
-    assert.equal(quiet, "");
+    assert.equal(text, "");
   });
 
-  it("under a step: why an AI judged a pass, and a heal; never a weak check's note (that waits for NOT SURE)", () => {
-    assert.deepEqual(stepBrief(step({ weak: "it held before" }), c), []);
-    assert.match(stepBrief(step({ judged: { by: "check", reason: "12 is shown", image: false } }), c).join(""), /judged by AI, not measured: 12 is shown/);
+  it("on a step's line: a weak check says it proves little, a judged pass says so", () => {
+    assert.match(stepLine(step({ weak: "it held before" }), c, 80), /· measured · proves little$/);
+    assert.match(stepLine(step({ judged: { by: "check", reason: "12 is shown", image: false } }), c, 80), /· judged by AI$/);
   });
 });
 

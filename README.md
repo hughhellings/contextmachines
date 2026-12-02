@@ -6,61 +6,84 @@
   <a href="https://github.com/hughhellings/contextmachines/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hughhellings/contextmachines/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
-<p align="center"><b>The browser tester that won't fake a pass.</b></p>
+<p align="center"><b>Ask any website how it works or how to do something. Get a proven answer or a step-by-step guide, checked on the live site.</b></p>
 
-You say in plain words what should work, and a real browser does it, step by step. The browser, not the AI, measures each check and says PASS or FAIL. When it can't tell, it says NOT SURE.
+A real browser goes to the site and finds out. The AI finds the way; the browser and code check it. You get an answer only when the page's own words prove it, and a guide is called proven only when every step ran and was measured. When something can't be proven, it says so, and why.
 
-![A terminal running npx contextmachines test on the example invoicing app with one sentence: the test in plain words, "This test passes when" with its one measured check, one step ticked, then PASS, measured by the browser](.github/assets/test-run.svg)
+![A terminal running npx contextmachines ask twice on a small notes site: "How much is the Pro plan?" gets ANSWER Pro: $6 a month, with the pricing page's own words that prove it, then "how to open the pricing page" gets a one-step guide, proven](.github/assets/ask-run.svg)
 
 ## Quick start
-
-New here? [Your first 5 minutes →](docs/first-5-minutes.md)
 
 ```bash
 npx contextmachines
 ```
 
-The guided start asks for your site and which AI runs the tests, suggests a few things a visitor can do there, and runs the ones you pick: PASS or FAIL for each, with a video and a report. A test that passes is saved, and the next run replays it with no AI.
+In a terminal, that is the first run. It asks for your site (a live one, staging or `localhost:3000`) and which AI to use, then **"What do you want to know or do on your site?"** Type a question or how to do something, or press Enter to take a suggestion under the box. You get the answer or the guide, with the report that proves it. In your app's folder it then offers to let your coding agent use it. [Your first 5 minutes →](docs/first-5-minutes.md)
 
-Or test one thing, in one sentence:
+You need Node 22 or newer and an AI: a signed-in Claude Code or Codex (no key, it runs on your plan) or an API key ([Bring your own AI](docs/reference.md#bring-your-own-ai)). The browser downloads once, after asking.
 
-```bash
-npx contextmachines test "search for Alan Turing and check his article opens" --url https://en.wikipedia.org
-```
+## Ask
 
-It works the same on your own app (`--url localhost:3000`). You need Node 22 or newer and an AI: a signed-in Claude Code or Codex (no key, it runs on your plan) or an API key ([Bring your own AI](docs/reference.md#bring-your-own-ai)). The browser downloads once, after asking.
-
-## Why trust it
-
-Measured on the 1.0.0 build, 2026-11-28, with a signed-in Claude Code (`--ai claude-code`):
-
-| Bench | Right | Wrong PASS | Wrong FAIL | The rest |
-| --- | --- | --- | --- | --- |
-| 82 public sites (`bench/public-sites/cases.json`) | 78 of 82 | 0 | 0 | 3 sites refused the tester (429 or a block page), 1 site was down |
-| 60 goals on public sites, each run 3 times | 177 of 180 | 0 | 0 | the same verdict on all 60 goals in every run; the 3 misses were gnu.org being down |
-| 40 other public sites, sharing no host with the others | 35 of 40 | 0 | 1 | 4 NOT SURE; the wrong FAIL was an advert covering the button the test needed |
-
-A wrong PASS (saying something works when it doesn't) is the number that must stay at 0. When the tester can't tell, it says NOT SURE rather than guess, and NOT SURE is never counted as right.
-
-To run the 82-site bench yourself, from a clone of this repository:
+A question gets an answer, with the page's own words that prove it:
 
 ```bash
-npx contextmachines test --cases cli/bench/public-sites/cases.json --ai claude-code
+npx contextmachines ask "How much is the Pro plan?" --url https://yourapp.com
 ```
 
-Every case and its expected answer is in [cli/bench/public-sites](cli/bench/public-sites/README.md). A case takes about 30 seconds. It exits 2 if any case was a wrong PASS. [Measure the tester](docs/test.md#measure-the-tester) says how to write a set for your own site.
+```
+✓ ANSWER  Pro: £29 a month, or £290 a year.
+  Seen   yourapp.com/pricing "£29 /month"
+  Report contextmachines/runs/how-much-is-the-pro-plan/20261202-091500/report.html
+  Next   npx contextmachines ask "How much is the Pro plan?" --url https://yourapp.com, to ask again
+```
 
-How it decides:
+"How to …" gets a step-by-step guide:
 
-- A step passes only when its check holds, measured by the browser: words on the page, the address, an element, a control's state or what a field holds.
-- When nothing measured fits, a separate AI judges from the final screen only. It must quote the page, it is asked twice, and the result says "judged by AI". `--measured-only` turns that off.
-- Anything the goal says must be true that nothing measures shows as NOT CHECKED, and the test ends at most NOT SURE.
+```bash
+npx contextmachines ask "how to invite a teammate" --url http://localhost:3000
+```
 
-[How a test decides](docs/test.md#how-a-test-decides) has the details.
+Anything else is refused before anything runs. [Ask →](docs/ask.md)
 
-## Use it from your coding agent
+## Guides
 
-`npx contextmachines mcp` is an MCP server, so Claude Code, Codex, Cursor or any MCP client can test the site it is working on and read the verdict. Add it to `.mcp.json`:
+`guide` writes a guide from the live site: Markdown and one HTML page, with a photo per step and the control to press highlighted.
+
+```bash
+npx contextmachines guide "how to invite a teammate" --url http://localhost:3000
+```
+
+Each guide is saved with its own test, so it can be checked again with no AI:
+
+```bash
+npx contextmachines guide check --all
+```
+
+Each one says still works, changed (a redraft waits for `guide accept`), or broken at step N. In CI, [the GitHub workflow](examples/github-action/contextmachines-guides.yml) checks every guide after each deploy and fails the job when one is broken. [Guides →](docs/guide.md)
+
+## Proven, Walked, Not proven
+
+Every answer and guide says how sure it is:
+
+| Level | An answer | A guide |
+| --- | --- | --- |
+| **Proven** | `✓ ANSWER`: every quote was found on the page, beside what you asked about, and the answer is written from the page's own words | every step ran, its check was measured by the browser, and the end page was confirmed |
+| **Walked** | | every step was done and measured, but the end page wasn't confirmed: look at the last photo |
+| **Not proven** | `? NOT SURE`, with why. No answer is shown | a step failed, was blocked or judged only by an AI; it says where |
+
+An AI's judgement alone is never proven. `ask` exits 0 for proven or walked and 4 for not proven, so a script can tell.
+
+## For coding agents
+
+`npx contextmachines mcp` is an MCP server, so Claude Code, Codex, Cursor or any MCP client can ask the site it is working on:
+
+| Tool | What it does |
+| --- | --- |
+| `ask_site` | a question: the answer with the page's own words that prove it, or why not |
+| `write_guide` | how to do something: a step-by-step guide, and whether it is proven, walked or not |
+| `check_guide` | a guide, or `all`, checked again with no AI |
+
+Add it to `.mcp.json`:
 
 ```json
 {
@@ -73,54 +96,53 @@ How it decides:
 }
 ```
 
-Or run `npx contextmachines init`: it offers to add the server for Claude Code, Cursor and Codex, and a skill that tells them how to test with it, and asks before writing any file. [Coding agents and MCP](docs/agents.md) has the tools and what the server allows.
+Or let the first run add it: in your app's folder it asks "Let your coding agent use this?" and lists every file before writing any. `npx contextmachines init --yes` does it without asking. [Coding agents and MCP](docs/agents.md) has every tool.
 
-## Run it in CI
+## Safety
 
-Commit `contextmachines/tests/`. The `action/ci` GitHub Action replays them with no AI, keeps one comment on the pull request and fails the job unless every test passed:
+- **Signed out by default.** It signs in only with `--as` and a test account you set up, or, for `test` on your own local or test host, when the goal names a test account from contextmachines.config.json ([Accounts](docs/accounts.md)).
+- **It never presses what can't be undone.** It never pays, buys, sends, posts or deletes on a real site. A guide stops before that press and shows it highlighted, not pressed.
+- **It never gets past a bot check.** At a CAPTCHA or bot wall it stops and says the site didn't let it in.
+- **It masks personal data.** Guide photos mask email addresses, phone numbers and avatars. Values you pass by name are typed into the page, drawn as dots, and never sent to the AI or saved.
+- **No telemetry and no account.** It connects only to the site, the AI you chose, a webhook you set, and the one-time browser download.
 
-```yaml
-      - uses: actions/checkout@v4
-      - uses: hughhellings/contextmachines/action/ci@v1
-        with:
-          url: https://pr-${{ github.event.number }}.preview.yourapp.com   # optional: run every saved test on this address
+[docs/safety.md](docs/safety.md) and [PRIVACY.md](PRIVACY.md) have every rule.
+
+## Keeping routes true with `test`
+
+Under `ask` and `guide` is a browser tester that won't fake a pass. Say in plain words what should work, and the browser, not the AI, measures each check: PASS, FAIL, or NOT SURE when it can't tell.
+
+```bash
+npx contextmachines test "search for Alan Turing and check his article opens" --url https://en.wikipedia.org
 ```
 
-In any other CI: `npx playwright@1.61.0 install chromium`, then `npx contextmachines test --ai none --junit results.xml`. [In CI](docs/test.md#in-ci) and [action/ci/README.md](action/ci/README.md) have the rest.
+A pass is saved and replays with no AI, so `npx contextmachines test` in CI keeps your app's routes working ([In CI](docs/test.md#in-ci)). On the 1.0.0 build, across 82 public sites and 60 goals run 3 times each, it gave 0 wrong PASS ([the cases](cli/bench/public-sites/README.md)). [Testing →](docs/test.md)
 
-## What's included
+## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npx contextmachines test` | Tests a site from one sentence, suggests tasks from a URL, or replays your saved tests ([docs/test.md](docs/test.md)) |
-| `npx contextmachines ui` | A local app to write, run and review tests, with the live browser beside the steps ([The web view](docs/test.md#the-web-view)) |
-| `npx contextmachines learn` | Walks your own app like a new user and writes a fix list for your coding agent, each item with a file and line ([docs/learn.md](docs/learn.md)) |
+| `npx contextmachines` | The first run (also `start`, or `init` in a terminal) |
+| `npx contextmachines ask` | A proven answer, or a step-by-step guide ([docs/ask.md](docs/ask.md)) |
+| `npx contextmachines guide` | Writes a guide; `guide check` and `guide accept` keep it true ([docs/guide.md](docs/guide.md)) |
+| `npx contextmachines test` | Tests a site from one sentence, or replays your saved tests ([docs/test.md](docs/test.md)) |
+| `npx contextmachines mcp` | The MCP server for coding agents ([docs/agents.md](docs/agents.md)) |
 | `npx contextmachines doctor` | Checks this machine is ready: Node, the browser, an AI and where results go |
-| `npx contextmachines init` | Sets up your app's folder: its address, the AI, and your coding agents |
-| `npx contextmachines start` | The guided start (what plain `npx contextmachines` opens at a terminal) |
 
-`mcp`, `accounts` and `diff` are in the docs. `npx contextmachines help <command>` lists each command's options; [the test options](docs/test.md#options) are all in one table.
+`ui`, `learn`, `accounts` and `diff` are in the docs. `npx contextmachines help <command>` lists each command's options.
 
 ## Documentation
 
-- [docs/first-5-minutes.md](docs/first-5-minutes.md): your first 5 minutes: one test on the example app, a PASS, a FAIL, and what to do next
-- [docs/test.md](docs/test.md): testing in depth: the guided start, suggested tasks, saved tests, CI, how a test decides, what it will never do, the options, and its limits
-- [docs/accounts.md](docs/accounts.md): signing in: `--setup`, test accounts, sites behind a firewall, sign-in codes
+- [docs/first-5-minutes.md](docs/first-5-minutes.md): the first run, then an answer and a guide on the example app
+- [docs/ask.md](docs/ask.md): asking a site: questions, how-tos, what it prints and its exit codes
+- [docs/guide.md](docs/guide.md): guides: what they hold, when they say proven, checking them again, CI
 - [docs/agents.md](docs/agents.md): coding agents, the skill and the MCP server
-- [docs/learn.md](docs/learn.md): `learn` and `diff`: the fix list, behind a sign-in, the pull request Action, how it stays read-only
-- [docs/reference.md](docs/reference.md): setting up a project, bring your own AI, exit codes, the files it writes, the saved-test format, the config file and environment variables
+- [docs/test.md](docs/test.md): testing in depth: saved tests, CI, how a test decides, the options
+- [docs/accounts.md](docs/accounts.md): signing in: test accounts, `--setup`, sign-in codes
+- [docs/learn.md](docs/learn.md): `learn` and `diff`: a fix list for your own app
+- [docs/reference.md](docs/reference.md): setup, bring your own AI, exit codes, the files it writes, the config file
 - [docs/safety.md](docs/safety.md): safety and privacy in full
-- [cli/sdk/README.md](cli/sdk/README.md): tests in code, mixing your own Playwright steps with agent steps
-- [action/README.md](action/README.md) and [action/ci/README.md](action/ci/README.md): the GitHub Actions
 - [The example invoicing app](examples/invoice): a small app to try it on
-
-## Safety and privacy
-
-- `test` stays on the site it starts on, and never pays, buys, sends, posts or deletes on a real site: that step ends BLOCKED. It never tries to get past a bot check or CAPTCHA.
-- Values you pass by name (`--var`, a test account's) are typed into the page, drawn as dots on screen and in the video, and never sent to the AI or saved ([PRIVACY.md](PRIVACY.md) has the limits).
-- No telemetry and no account. It connects only to the site, the AI you chose (none with `--ai none`), a webhook you set, and the one-time browser download.
-
-[docs/safety.md](docs/safety.md), [What it will never do](docs/test.md#what-it-will-never-do) and [PRIVACY.md](PRIVACY.md) have every rule.
 
 ## Contributing
 

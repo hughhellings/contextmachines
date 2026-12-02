@@ -2,7 +2,7 @@
 
 `test` tests any web app from one sentence. You say what should work, a real browser does it, and each step passes only when its check holds. It works on any site from the outside, with no code access and no setup, and on your own app.
 
-The [README](../README.md) has the quick start. This page has the rest.
+The [README](../README.md) has the quick start, and [Ask](ask.md) the short way to ask a site a question. This page has the rest of `test`.
 
 - [What it is, and what it isn't](#what-it-is-and-what-it-isnt)
 - [Known limits](#known-limits)
@@ -57,37 +57,45 @@ It isn't a replacement for the tests you write, a load or security scanner, or a
 ## The guided start
 
 ```bash
-npx contextmachines
+npx contextmachines init
 ```
 
-Run it with nothing after it in a terminal (or `npx contextmachines start`). It asks up to four things on one rail:
+Run it in your app's folder, in a terminal. Plain `npx contextmachines` and `npx contextmachines start` are the same. One question a line, a safe default, Enter moves on:
 
-1. **Your site.** Prefilled with the address `init` saved, and checked that it loads with one plain GET, never a post.
-2. **Which AI runs the tests.** What it found here, a signed-in Claude Code or Codex first: no key, no bill.
-3. **What to test.** A few things a visitor can do there, two picked to begin with (↑/↓ to move, Space to pick, Enter to run), with a last line to write your own.
-4. **A workflow, once a test is saved.** In a git folder, whether to add `.github/workflows/contextmachines.yml` to run them on every change (No unless you say yes).
-
-Each picked task runs as a signed-out visitor, under the same safety rules as `test`, with one line per result:
+1. **Which site?** The address `init` saved, or else the app answering in this folder now, is filled in. It's checked that it loads with one plain GET, never a post. `init --url <address>` checks it and doesn't ask.
+2. **Which AI runs it.** What it found here, a signed-in Claude Code or Codex first: no key, no bill. With only one found, it's said, not asked.
+3. **What do you want to know or do on your site?** A box to type in, with up to three suggestions under it: a question a visitor would ask first ("How much is the cheapest plan?"), then how to do something they'd do ("How to search for a recipe"). Enter on an empty box takes the one marked; ↑/↓ moves it. What you type goes where [`ask`](#ask-a-question) sends it: a question runs as `test --question` does, so a pass carries an ANSWER read off the page; "how to …" writes a [guide](guide.md), proven on the live site. Anything else is asked again, saying how to ask. A question in casual words is read into a plain line first, and that line is shown before anything runs.
+   - Or say *"find what's broken"* (as `learn <site>` does), *"set up my coding agent"* (what `init --yes` writes, asked once), *"run tests on every change"* (the GitHub workflow, after a yes, in a git folder) or *"open it in my browser"* (as `ui --url <site>` does). Only an answer that is just the request goes there. The words are matched the same way every time, with no AI.
+4. **The plan, then the run.** The question as the run reads it, then its steps as soon as they're planned, before any step's result. It runs as a signed-out visitor, under the same safety rules as `test`.
+5. **One result.** For a question, its verdict, then its ANSWER when the page proves it, or else one line saying why, and always the report that proves it; an answer is saved. For a guide, whether it's proven or walked, and its paths.
+6. **Let your coding agent use this?** Only in your app's folder (one with `package.json`, `.git` or `contextmachines.config.json`). One list: the MCP server for Claude Code, Cursor and Codex, the skill and its link, and a line in `AGENTS.md` or `CLAUDE.md`. Only the agents found here are ticked (Claude Code when none is). It lists the changes (with `contextmachines.config.json` and the `.gitignore` lines), then asks "Apply?" once, Yes by default. Your own files only gain our line or entry. Esc here keeps the saved test and changes no files.
+7. **A workflow, once a test is saved.** In a git folder, whether to add `.github/workflows/contextmachines.yml` to run it on every change (No unless you say yes).
 
 ```
-◇  Here's what a visitor can do on en.wikipedia.org. Pick some to test:
-│  · Search for Alan Turing and open his article
-│  · Open today's featured article from the home page
+◇  What do you want to know or do on example.com?
+│  How much is the cheapest plan?
 │
-│  Running 2 tests as a signed-out visitor · AI: Claude Code
-│  ✓ PASS      Search for Alan Turing and open his article  21.4s
-│  ? NOT SURE  Open today's featured article from the home page
-│              The page shows a different article.
-│              Report: contextmachines/runs/…/report.html
+│  Running it as a signed-out visitor · AI: Claude Code
+│  Plan
+│    1. Open the pricing page
+│    2. Read the cheapest plan's price
+│   ✓ How much is the cheapest plan? 18.4s · saved
+│   ANSWER  £9 a month
+│           seen on example.com/pricing "£9/mo"
+│    Report    contextmachines/runs/…/report.html
 │
-│  Saved 1. Run them again any time: npx contextmachines test
-└  Done.
+│  Saved: npx contextmachines test runs it again with no AI
+│
+◇  Applied 5 changes
+│
+└  Next: npx contextmachines ask "How much is the cheapest plan?" --url https://example.com, to ask again
 ```
 
-- A FAIL, NOT SURE or BLOCKED says why in one line and links its `report.html`.
+- It ends with one `Next:` line: the same thing asked again with [`ask`](#ask-a-question).
 - Esc or Ctrl-C stops at any point and says what was kept (`Stopped. Nothing was changed.`).
-- When something was saved, it ends with a small box asking for a star on GitHub. It is drawn only for a person at a terminal with colour.
-- In a pipe, CI, with `NO_COLOR` or from a coding agent, plain `npx contextmachines` prints the help, and `start` says to use `test --url <site> --suggest` instead.
+- When something was saved, it ends with one quiet line asking for a star on GitHub. It is drawn only for a person at a terminal with colour.
+- It opens with the name drawn big in block letters, fading in light to solid, about 1.4 seconds; in a window under 60 columns or 22 rows the name sweeps in on one line instead, about half a second. Any key skips it, and what you type there goes into the first question. Never in a pipe, CI, with `NO_COLOR`, from a coding agent, or with `CONTEXTMACHINES_NO_INTRO=1`.
+- In a pipe, CI, with `NO_COLOR` or from a coding agent, plain `npx contextmachines` prints the help, and `start` says to use `test --url <site> --suggest` instead. `init` there (or with `--yes`) sets the folder up without running tests, as [Set up a project](reference.md#set-up-a-project) says.
 
 ## Suggested tasks
 
@@ -111,28 +119,19 @@ Each picked task runs as a signed-out visitor, under the same safety rules as `t
 - Once tests are saved for a site, `test --url` runs them; `--suggest` asks for tasks again.
 - `--explore` runs every suggested task on a budget and writes one page for the whole site ([Explore a whole site](#explore-a-whole-site)).
 
-Each task you pick runs as its own test, one after another, with its own live checklist, and a task that passes is saved as a test:
+Each task you pick runs as its own test, one after another, with one live area while it runs, and a task that passes is saved as a test. Then the tasks print under the site, one line each:
 
 ```
-  Task 1/2  Search for Alan Turing in the search box and open his article, seeing the title "Alan Turing" as the heading. · search
-  ✓ 1  Search for Alan Turing                                          6.1s
-       Filling 'Alan Turing' into 'Search Wikipedia' searchbox
-       Clicking on 'Search' button
-  ✓ 2  Open Alan Turing article                                        1.9s
-  ✓ PASS 2/2 steps · 21.4s · 28.1k tokens
-    Report contextmachines/runs/search-for-alan-turing-in-the-search-box/20261116-201507/report.html · saved contextmachines/tests/en.wikipedia.org/search-for-alan-turing-in-the-search-box.json
+ ✓  en.wikipedia.org  (2 tasks) 46.7s
+   ✓ Search for Alan Turing in the search box and open his article, seeing the title "Al… 21.4s · saved
+   ✓ Open today's featured article from the home page and see its headline and body text. 25.3s · saved
 
-  Task 2/2  Open today's featured article from the home page and see its headline and body text. · article
-  ✓ 1  Open featured article                                           3.9s
-       Clicking on 'Mark Satin' link
-  ✓ 2  View headline and body                                          10.8s
-       Clicking on 'Close this tool (Esc)' button
-       Clicking on 'Mark Satin' link
-  ✓ PASS 2/2 steps · 25.3s · 29.8k tokens
-    Report contextmachines/runs/open-todays-featured-article-from-the/20261116-201529/report.html · saved contextmachines/tests/en.wikipedia.org/open-todays-featured-article-from-the.json
-
-  Tests  2 passed · 0 failed · 0 not sure · 46.8s · 57.9k tokens · on your Claude Code plan
-  Saved   2 tests in contextmachines/tests · run them again: npx contextmachines test --url https://en.wikipedia.org/
+      Tests  2 passed (2)
+     Checks  4 measured
+         AI  on your Claude Code plan · 14 asks
+   Duration  46.8s
+      Saved  2 tests in contextmachines/tests · run them again: npx contextmachines test --url
+             https://en.wikipedia.org/
 ```
 
 ## Explore a whole site
@@ -175,70 +174,119 @@ On [the example invoicing app](../examples/invoice) (`node examples/invoice/serv
 ```
 $ npx contextmachines test "open the Dashboard and check it shows £1,250.00 overdue" --url localhost:3000
 
-  contextmachines · localhost:3000 · AI: your Claude Code sign-in
-  open the Dashboard and check it shows £1,250.00 overdue
-  I will check: overdue is £1,250.00 on Dashboard
+ TEST  contextmachines 1.0.0 ~/examples
+      localhost:3000 · AI: your Claude Code sign-in
 
-  Test:  open-the-dashboard-and-check-it-shows-6fe0b9
-  Site:  http://localhost:3000/
-  Goal:  open the Dashboard and check it shows £1,250.00 overdue
-  State: planned, not run yet
+ ○  localhost:3000  open the Dashboard and check it shows £1,250.00 overdue
+     ○ do    Press the Dashboard link in the top banner to open the Dashboard page. Then: Read
+             the Dashboard and find the overdue amount, which should be £1,250.00.
+     ○ check the page shows "£1,250.00"   measured
+       and   the address contains "/dashboard"   measured
+   I will check: overdue is £1,250.00 on Dashboard
 
-  This test passes when:
-    a. overdue is £1,250.00 on Dashboard   <- step 1              [measured]
-
-  1. Do: Press the Dashboard link in the top banner to open the Dashboard page. Then: Read the Dashboard and find the overdue amount, which should be £1,250.00.
-     Passes when: the page shows "£1,250.00"                      [measured]
-     and: the address contains "/dashboard"                       [measured]
-
-  ✓ 1  Open the Dashboard, then check the overdue amount               2.8s
-
-  Test:  open-the-dashboard-and-check-it-shows-6fe0b9
-  Site:  http://localhost:3000/
-  Goal:  open the Dashboard and check it shows £1,250.00 overdue
-  State: ran: PASS
-
-  This test passes when:
-  ✓ a. overdue is £1,250.00 on Dashboard   <- step 1              [measured]
-    ✓ goal's end check: held ("overdue" shows "£1,250.00" on the "Dashboard" page)
-
-  ✓ 1. Do: Press the Dashboard link in the top banner to open the Dashboard page. Then: Read the Dashboard and find the overdue amount, which should be £1,250.00.
-       Passes when: the page shows "£1,250.00"                    [measured]
-       and: the address contains "/dashboard"                     [measured]
-
-  ✓ PASS  the page shows "£1,250.00"  · measured
-  Ended on  http://localhost:3000/dashboard
-
-  ▶ Watch it  contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-081002/run.webm
-    Report    contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-081002/report.html
-    Saved     contextmachines/tests/localhost-3000/open-the-dashboard-and-check-it-shows-6fe0b9.json · next run replays it
-  Accessibility: no accessibility issues found on 2 pages
-  8.9s · 1 of 1 step · on your Claude Code plan
+   Enter run · e edit · q quit
 ```
 
-- While a step runs, its line updates in place with what it's doing ("Clicking on 'Export CSV' button", "Selecting 'Acme Ltd' in 'Client' combobox").
-- In a pipe or CI there is no spinner and no colour, and each step's line is printed as it ends, with what it did under it.
-- `▶ Watch it` and `Report` are links in a terminal that opens them.
+On Enter the plan gives way to one live area, redrawn in place:
+
+```
+ ❯  localhost:3000
+   └── open the Dashboard and check it shows £1,250.00 overdue 2.1s
+       ↳ do Open the Dashboard, then check the overdue amount
+         · Clicking on 'Dashboard' link
+
+   Duration  2.1s
+```
+
+When it ends, the area goes and the result prints once:
+
+```
+ ✓  localhost:3000  (1 test) 8.9s
+   ✓ open the Dashboard and check it shows £1,250.00 overdue 8.9s
+     ✓ do    Open the Dashboard, then check the overdue amount 2.8s · measured
+
+      Tests  1 passed (1)
+     Checks  1 measured
+         AI  on your Claude Code plan · 3 asks
+   Duration  8.9s
+     Report  contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-081002/report.html
+      Saved  contextmachines/tests/localhost-3000/open-the-dashboard-and-check-it-shows-6fe0b9.json
+             next run replays it
+```
+
+- The tree is the site's line, the test's line, and a line for each step: what it did, its time, and how its check was decided. `measured` means the browser checked it. A pass that rests on less says so on the step's line and in the Checks row: `judged by AI`, `proves little`, `reached the page only`.
+- In a pipe or CI there is no live area and no colour: each step's line is printed as it ends, so a long run shows it is going, and the result prints when the test ends. With `--json` those lines go to stderr, for an agent to follow.
+- `Report` is a link in a terminal that opens it. The report plays the video of the run.
 - A step that fails says what was expected and what the page showed instead. When the AI gets stuck or the budget runs out, the check is still measured, so a check that doesn't hold is a FAIL, not a shrug.
 - `report.html` has every step with its actions, time and a photo, and a **Go to 0:12** button that jumps the video to it. It works offline, with the video and photos beside it.
+- `--verbose` also prints the test in plain words with each step ticked or crossed, the video's path, the accessibility count and the one-line footer. In a run of saved tests it prints, for each test, its PASS line or verdict box, its video and report, and its time, steps and AI use.
 - Where a form needs a value your goal doesn't give, it types a plainly made-up test value, marked "made-up" in the output ([What it will never do](#what-it-will-never-do)).
 
 ## When a test doesn't pass
 
-A test that doesn't pass ends in a box instead of the PASS line:
+A test that doesn't pass gets a `→` line under it with the reason in short, then a section of its own with the reason whole:
 
 ```
-  ────────────────────────────────────────────────────────────────────────
-   FAIL      Step 2 of 2: Add a todo called milk
-   Expected  the page shows "milk"
-   Saw       the page has no "milk": the list shows 0 items
-   Where     localhost:5173/todos
-   Next      Watch the run to see where it went wrong. If the site is right,
-             the goal's words may be off.
-  ────────────────────────────────────────────────────────────────────────
+ ✗  localhost:5173  (1 test | 1 failed) 25.0s
+   ✗ add a todo called milk and check it shows 25.0s
+     → the page has no "milk": the list shows 0 items
+     ✓ do    Open the todos 3.5s · measured
+     ✗ check the page shows "milk" 21.5s · measured
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯ Failed 1 ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL   localhost:5173  add a todo called milk and check it shows
+Step 2 of 2: Add a todo called milk
+expected: the page shows "milk"
+saw: the page has no "milk": the list shows 0 items
+     2| do    Type milk into the new todo box and press Add
+      | check the page shows "milk"   measured
+      | ^
+ ❯ at localhost:5173/todos
+ ❯ report contextmachines/runs/add-a-todo-called-milk/20261128-090112/report.html
+   next: Watch the run to see where it went wrong. If the site is right, the goal's words may be
+   off.
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
 ```
 
-The four marks are ✓ PASS, ✗ FAIL, ? NOT SURE and ⊘ BLOCKED. `--open` opens the report when the run ends, and `--quiet` prints one line per test.
+A NOT SURE is the same in amber, and a BLOCKED in grey with a `fix:` line that says what to do. The summary ends with one row for each that didn't pass, so the end of a log still says what broke.
+
+The four marks are ✓ PASS, ✗ FAIL, ? NOT SURE and ⊘ BLOCKED. `--open` opens the report when the run ends, `--quiet` prints one line per test, and `--verbose` adds the test in plain words and the old verdict box.
+
+## Ask a question
+
+`npx contextmachines ask "<anything>" --url <site>` is the short way in: a question gets the answer below, in a few lines, and "how to …" gets a [guide](guide.md). Anything else is refused before anything runs (exit 2). It exits 0 for a proven answer or a guide proven or walked, 4 when not proven, 3 when it couldn't run. [Ask](ask.md) has its output and options.
+
+```
+npx contextmachines ask "How much is the Pro plan?" --url https://example.com
+npx contextmachines ask "how to invite a teammate" --url http://localhost:3000
+```
+
+Ask it as a question in `test` and you get an answer, with the page's own words that prove it:
+
+```
+npx contextmachines test "how much is the Pro plan?" --url https://example.com
+```
+
+```
+ ✓  example.com  (1 question) 16.6s
+   ✓ how much is the Pro plan? 16.6s
+     ✓ do    Open the pricing page 5.0s · measured
+
+   ANSWER  Pro: £29 a month, or £290 a year.
+           seen on example.com/pricing "£29 /month" · "£290 billed yearly"
+           measured: each price is on the page, in the "Pro" box; the yearly price was read after
+           pressing "Yearly"
+```
+
+- **Your AI points, code writes.** The AI reads the page it reached and points at the plan or row that answers, and the exact price, date or name with the page's words around it. Code checks each quote is on that page and shown, and each value sits beside what you asked about (never another plan's box). Then code writes the answer from the page's own words, so the AI can't add any. Anything it can't prove is NOT SURE with why, and no answer is shown.
+- **Monthly and yearly prices.** When a price sits under a Monthly/Yearly switch, the tester presses the switch once to read the other price. It does this signed out only, and never on a link or a button that sends a form. If the page reloads, changes address or sends anything, the other price is left out.
+- **Each price says what its own line says.** A "From £29" price is written "from £29". An old price ("was £39"), a price per week or a one-time price, or a price beside another plan's or an add-on's, gives NOT SURE. Hidden words never add a period or a saving. A page with one plan and two prices gives both: "Premium: £4.99 a month, or £49.99 a year."
+- **"How do I…" questions** get the route the browser took: `1. Open Settings  2. Billing  3. Change plan`. Every step must be measured, or there is no route.
+- **A question that reads as a check stays a test.** "Can I sign up with email?" and "Is the checkout button visible?" run as tests, as before.
+- **Saved questions check the answer again** with no AI, pressing the same switch. If a quote has gone or a price has changed, the run is NOT SURE and says the answer may have changed; with an AI it finds the new one and says what it was.
+- "seen on" says where the answer was read. It doesn't say the site is right.
 
 ## Saved tests and healing
 
@@ -255,7 +303,7 @@ The file format is in [the reference](reference.md#saved-test-format).
 
 ## Read and edit a test
 
-Every test can be read in plain words. Once the plan is made, and before the first action, the run prints it:
+Every test can be read in plain words. Once the plan is made, and before the first action, the run prints it as the tree it will run (each step's `do` and `check`, and any outcome NOT CHECKED); `test show`, `test edit`, the editor at the Keep/Edit moment and `--verbose` show it as below:
 
 ```
 Test:  contact-form-sends
@@ -279,8 +327,8 @@ This test passes when:
 
 - **This test passes when** lists what the goal says must be true, each tied to the step whose measured check proves it. One that no measured check proves says `<- NOT CHECKED`, and the test can then end at most NOT SURE, never PASS.
 - **Each step** is one `Do:` (or `Check:` for a step that only looks) and one `Passes when:`, with more measured checks as `and:`. Each check says `[measured]` or `[judged by AI]`.
-- **Keep or edit.** At a terminal the run then asks: Enter keeps the plan and runs it, `e` opens it in your editor (`$VISUAL`, then `$EDITOR`), `q` quits with nothing done and nothing saved. With `--json`, in CI or in a pipe it never waits.
-- **After the run** the same view prints again, each step and each line of "passes when" ticked or crossed. The report and JUnit show it too.
+- **Keep or edit.** At a terminal the run then asks (`Enter run · e edit · q quit`): Enter keeps the plan and runs it, `e` opens it in your editor (`$VISUAL`, then `$EDITOR`), `q` quits with nothing done and nothing saved. With `--json`, in CI or in a pipe it never waits.
+- **After the run** the tree prints once, each step ticked or crossed. `--verbose` prints this view again with each line of "passes when" ticked or crossed; the report and JUnit show it too.
 
 **`test show` and `test edit`.**
 
@@ -299,21 +347,28 @@ This test passes when:
 
 ## Run them all
 
-`npx contextmachines test` with no goal replays every saved test under `contextmachines/tests/`, one line a step, then one line for the lot:
+`npx contextmachines test` with no goal replays every saved test under `contextmachines/tests/`, one line a test under its site, then the summary:
 
 ```
 $ npx contextmachines test --ai none --junit results.xml
 
-  contextmachines · 2 saved tests · contextmachines/tests · no AI: drafts, and steps that need healing, are not sure
+ TEST  contextmachines 1.0.0 ~/app
+      en.wikipedia.org, localhost:3000 · 2 saved tests · no AI: drafts, and steps that need healing, are not sure
 
-  ✓ PASS     search-for-alan-turing-and-check-his  2/2 steps · 1.7s · replayed, no AI
-  ✓ PASS     create-an-invoice-for-acme-ltd-for-120  1/1 steps · 2.5s · replayed, no AI
+ ✓  en.wikipedia.org  (1 test) 1.7s
+   ✓ search-for-alan-turing-and-check-his 1.7s · replayed
+ ✓  localhost:3000  (1 test) 2.5s
+   ✓ create-an-invoice-for-acme-ltd-for-120 2.5s · replayed
 
-  Tests  2 passed · 0 failed · 0 not sure · 4.2s · no AI
-  JUnit  results.xml
+      Tests  2 passed (2)
+     Checks  3 measured
+         AI  replayed, no AI
+     Replay  2 replayed
+   Duration  4.2s
+      JUnit  results.xml
 ```
 
-Each test is one line. A test that didn't pass then gets its box (what was expected, what it saw, where, what to do) and its report, after the `Tests` line. It exits 0 only when every test passed (1 if one failed, 3 if one couldn't run, 4 if one was blocked or not sure).
+Each test is one line under its site. A test that didn't pass gets a `→` line with its reason in short, then its section (what was expected, what it saw, the step, where, what to do, its report) before the summary, and a row at the end. It exits 0 only when every test passed (1 if one failed, 3 if one couldn't run, 4 if one was blocked or not sure).
 
 Picking tests:
 
@@ -622,12 +677,14 @@ The 40-site set is 40 other public sites, sharing no host with the other benches
 | `test show <name>`, `test edit <name>` | Print a saved test in plain words; edit it in `$EDITOR` |
 | `--view <file>` | With `test edit`: read the edited test from this file instead of opening an editor |
 | `--accept-weaker` | With no one at a terminal to type `weaker`: keep a change that checks less, labelled in every report. `test edit` never takes it in CI |
+| `--as-written` | With a goal: run it exactly as you typed it. A new goal in casual words is otherwise read once into a plain line first ("I read this as: …"), saved with the test |
+| `--question` | With a goal: it must read as a question (what…, how much…, how do I…); anything else stops with "That isn't a question" before the browser opens |
 | `--no-cache` | Plan afresh, even when a saved test is there |
 | `--replan` | Plan a saved test or its draft again from its goal for one run, and save the result |
 | `--measured-only` | Nothing is judged by an AI: every verdict is measured by the browser |
 | `--no-reload-check` | For a demo that keeps nothing across reloads ([A change has to be kept](#a-change-has-to-be-kept)) |
 | `--out <dir>` | Where to write (default: `./contextmachines` inside a project, else `~/.contextmachines`) |
-| `--json`, `--quiet`, `--open` | Print the result as JSON; print one line per test; open the report when the run ends (at a terminal only) |
+| `--json`, `--quiet`, `--verbose`, `--open` | Print the result as JSON; print one line per test; also print what the tree leaves to the report (the test in plain words, the verdict box, the video, the time, steps and AI use; in a run of saved tests, each test's box, video and counts); open the report when the run ends (at a terminal only) |
 | `--cases <file.json>` | Run a benchmark and print a scorecard; with `--parallel <n>`, `--host-at-once <n>` (cases on one host at once, default 1), `--set <name>`, `--only 1,5,9` and `--save` ([Measure the tester](#measure-the-tester)) |
 | `-h`, `--help` | Show the help |
 

@@ -49,7 +49,7 @@ export interface ViewOptions {
   name?: string;
   state?: ViewState;
   /** The run's result: ticks and crosses beside each step and outcome. */
-  result?: Pick<TestResult, "steps" | "verdict"> & Partial<Pick<TestResult, "proof" | "reloadCheckOff" | "cardCheck" | "loosened">>;
+  result?: Pick<TestResult, "steps" | "verdict"> & Partial<Pick<TestResult, "proof" | "reloadCheckOff" | "cardCheck" | "loosened" | "answer">>;
   /** The reload check is off for this run (a project that keeps no data across reloads). */
   noReloadCheck?: boolean;
 }
@@ -83,6 +83,8 @@ export interface ViewBullet {
   steps: number[];
   /** After a run: how its steps ended (passed only when every one of them passed). */
   verdict?: StepVerdict;
+  /** After a question's PASS: no step names it, and the proven answer read it from the page. */
+  byAnswer?: true;
 }
 
 export interface TestView {
@@ -214,11 +216,13 @@ export function buildView(test: ViewSource, o: ViewOptions = {}): TestView {
       ...(judgedInstead ? { secondOpinion: r!.judged!.overruled ?? "the planned check didn't hold, so an AI judged the step" } : {}),
     };
   });
+  const answered = o.result?.verdict === "pass" && o.result.answer?.kind === "fact";
   const bullets: ViewBullet[] = (card?.outcomes ?? []).map((out, i) => {
     const at = stepsNaming(out, test.steps);
-    const verdict = o.result && at.length ? worst(at.map((n) => resultFor(o.result, n)?.verdict ?? "skipped")) : undefined;
-    return { letter: String.fromCharCode(97 + (i % 26)), words: outcomeWords(out), steps: at, ...(verdict ? { verdict } : {}) };
+    const verdict = o.result && at.length ? worst(at.map((n) => resultFor(o.result, n)?.verdict ?? "skipped")) : answered ? "passed" : undefined;
+    return { letter: String.fromCharCode(97 + (i % 26)), words: outcomeWords(out), steps: at, ...(verdict ? { verdict } : {}), ...(answered && !at.length ? { byAnswer: true as const } : {}) };
   });
+  const cardCheck = o.result?.cardCheck && !(answered && o.result.cardCheck.status === "unmeasured") ? o.result.cardCheck : undefined;
   const writes = card?.effect === "write";
   const proof = o.result?.proof;
   const off = o.result?.reloadCheckOff;
@@ -234,7 +238,7 @@ export function buildView(test: ViewSource, o: ViewOptions = {}): TestView {
     noOutcomes: !card || !card.outcomes.length,
     bullets,
     ...(freshLoad ? { freshLoad } : {}),
-    ...(o.result?.cardCheck ? { cardCheck: o.result.cardCheck } : {}),
+    ...(cardCheck ? { cardCheck } : {}),
     steps,
     ...(pendingFrom !== undefined ? { pendingFrom } : {}),
     ...(o.result ? { verdict: o.result.verdict } : {}),
@@ -274,7 +278,7 @@ export function viewLines(view: TestView): string[] {
   if (view.noOutcomes) lines.push("  every step's check below holds (the goal names no exact text, number or amount to look for)");
   for (const b of view.bullets) {
     const lead = `${ran ? `${b.verdict ? MARK[b.verdict] : " "} ` : "  "}${b.letter}. ${b.words}`;
-    lines.push(b.steps.length ? tagged(`${lead}   <- step${b.steps.length === 1 ? "" : "s"} ${b.steps.join(", ")}`, "measured") : `${lead}   <- NOT CHECKED`);
+    lines.push(b.steps.length ? tagged(`${lead}   <- step${b.steps.length === 1 ? "" : "s"} ${b.steps.join(", ")}`, "measured") : b.byAnswer ? tagged(`${lead}   <- the ANSWER`, "measured") : `${lead}   <- NOT CHECKED`);
   }
   if (view.freshLoad) {
     const f = view.freshLoad;
@@ -286,7 +290,7 @@ export function viewLines(view: TestView): string[] {
     }
   }
   if (view.cardCheck) lines.push(`  ${view.cardCheck.status === "held" ? "✓" : view.cardCheck.status === "not_held" ? "✗" : "?"} goal's end check: ${view.cardCheck.status === "held" ? "held" : view.cardCheck.status === "not_held" ? "not held" : "couldn't be measured"}${view.cardCheck.why ? ` (${view.cardCheck.why})` : ""}`);
-  if (view.bullets.some((b) => !b.steps.length)) lines.push(`  ${NOT_CHECKED_NOTE}`);
+  if (view.bullets.some((b) => !b.steps.length && !b.byAnswer)) lines.push(`  ${NOT_CHECKED_NOTE}`);
   lines.push("");
   for (const s of view.steps) {
     const lead = ran ? `${s.verdict ? MARK[s.verdict] : " "} ` : "";

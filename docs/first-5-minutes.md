@@ -1,6 +1,8 @@
 # Your first 5 minutes
 
-This page walks you through one test on the small invoicing app that ships in this repository. You will see a PASS, break the app, and see a FAIL.
+This page walks you through the first run on the small invoicing app that ships in this repository. You will ask it a question and get a proven answer, have it write a guide, then break the app and see the guide's check catch it.
+
+**Trying your own site instead?** Run `npx contextmachines` in a terminal and type its address at the first question. Everything below works the same there.
 
 You need Node 22 or newer, a clone of this repository, and an AI: a signed-in Claude Code or Codex, or an API key ([Bring your own AI](reference.md#bring-your-own-ai)). The browser downloads once, after asking.
 
@@ -16,167 +18,116 @@ It prints `Tally at http://localhost:3000`. Leave it running and use a second te
 
 The app has no dependencies and stores nothing. [examples/invoice](../examples/invoice) says more about it.
 
-## 2. Run one test in plain words
-
-Say what should work, in one sentence:
+## 2. The first run
 
 ```bash
-npx contextmachines test "open the Dashboard and check it shows £1,250.00 overdue" --url localhost:3000
+npx contextmachines
 ```
 
-It plans the steps, shows them, then runs them in a real browser:
+One question a line, a safe default, Enter moves on:
+
+1. **Which site?** Type `localhost:3000`. It checks the page loads.
+2. **Which AI should do the work?** What it found on this machine, a signed-in Claude Code or Codex first. With only one, it's said, not asked.
+3. **What do you want to know or do on localhost:3000?** A box to type in, with up to three suggestions under it: a question a visitor would ask first, then how to do something they'd do. ↑/↓ moves the marker, and Enter on an empty box takes it. Or type your own.
 
 ```
-  contextmachines · localhost:3000 · AI: your Claude Code sign-in
-  open the Dashboard and check it shows £1,250.00 overdue
-  I will check: overdue is £1,250.00 on Dashboard
-
-  Test:  open-the-dashboard-and-check-it-shows-6fe0b9
-  Site:  http://localhost:3000/
-  Goal:  open the Dashboard and check it shows £1,250.00 overdue
-  State: planned, not run yet
-
-  This test passes when:
-    a. overdue is £1,250.00 on Dashboard   <- step 1              [measured]
-
-  1. Do: Press the Dashboard link in the top banner to open the Dashboard page. Then: Read the Dashboard and find the overdue amount, which should be £1,250.00.
-     Passes when: the page shows "£1,250.00"                      [measured]
-     and: the address contains "/dashboard"                       [measured]
-
-  ✓ 1  Open the Dashboard, then check the overdue amount               2.8s
-
-  Test:  open-the-dashboard-and-check-it-shows-6fe0b9
-  Site:  http://localhost:3000/
-  Goal:  open the Dashboard and check it shows £1,250.00 overdue
-  State: ran: PASS
-
-  This test passes when:
-  ✓ a. overdue is £1,250.00 on Dashboard   <- step 1              [measured]
-    ✓ goal's end check: held ("overdue" shows "£1,250.00" on the "Dashboard" page)
-
-  ✓ 1. Do: Press the Dashboard link in the top banner to open the Dashboard page. Then: Read the Dashboard and find the overdue amount, which should be £1,250.00.
-       Passes when: the page shows "£1,250.00"                    [measured]
-       and: the address contains "/dashboard"                     [measured]
-
-  ✓ PASS  the page shows "£1,250.00"  · measured
-  Ended on  http://localhost:3000/dashboard
-
-  ▶ Watch it  contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-081002/run.webm
-    Report    contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-081002/report.html
-    Saved     contextmachines/tests/localhost-3000/open-the-dashboard-and-check-it-shows-6fe0b9.json · next run replays it
-  Accessibility: no accessibility issues found on 2 pages
-  8.9s · 1 of 1 step · on your Claude Code plan
+◆  What do you want to know or do on localhost:3000?
+│  Ask a question, or say how to do something
+│  › How much is overdue?
+│    How to create an invoice
+│    How many invoices are overdue?
+│  ↑/↓ to pick one, or type your own · Enter to ask
+└
 ```
 
-## 3. Read the result
+The suggestions are written by your AI from what is on the page, so yours may differ. Press Enter on the question. It shows the plan, then runs it as a signed-out visitor:
 
-- **PASS, measured.** `measured` means the browser checked it, not the AI: the page really shows "£1,250.00" and the address really contains "/dashboard". A PASS always rests on a measured check.
-- **This test passes when** lists what your goal says must be true, and which step proves each part.
-- **Watch it** is a video of the run. Open it to see what the tester did.
-- **Report** is one HTML page with each step, what was checked, and a photo of the page.
-- **Saved** is the test as a file in `contextmachines/tests/`. The next run replays it with no AI, so it is fast and gives the same answer every time. You can read and edit it ([Read and edit a test](test.md#read-and-edit-a-test)).
+```
+◇  What do you want to know or do on localhost:3000?
+│  How much is overdue?
+│
+│  Running it as a signed-out visitor · AI: Claude Code
+│  Plan
+│    1. Open the Dashboard and read the overdue amount
+│   ✓ How much is overdue? 9.2s · saved
+│   ANSWER  £1,250.00
+│           seen on localhost:3000/dashboard "£1,250.00"
+│           measured: the quote is on the page, in the same box as what was asked about
+│    Report    contextmachines/runs/…/report.html
+│
+│  Saved: npx contextmachines test runs it again with no AI
+│
+└  Next: npx contextmachines ask "How much is overdue?" --url http://localhost:3000, to ask again
+```
 
-## 4. Break the app on purpose
+- **ANSWER** is shown only when code found the page's own words for it, beside what you asked about. When it can't, you get `? NOT SURE` and why, never a guess.
+- **Report** is one HTML page with each step, a photo of the page and the video of the run.
+- In a project folder (your clone is one), it then asks **Let your coding agent use this?** For the example, choose None: nothing is written.
 
-Open `examples/invoice/index.html` and change `£1,250.00` to `£1,520.00`. It appears twice: in the Overdue card and on invoice INV-1042. Change both.
+## 3. Ask it again, from the command line
 
-The app reads the page when it starts, so stop it (Ctrl+C) and start it again:
+`ask` takes a question or how to do something, in one line:
+
+```bash
+npx contextmachines ask "How much is overdue?" --url localhost:3000
+```
+
+```
+✓ ANSWER  £1,250.00
+  Seen   localhost:3000/dashboard "£1,250.00"
+  Report contextmachines/runs/how-much-is-overdue/20261202-091500/report.html
+  Next   npx contextmachines ask "How much is overdue?" --url http://localhost:3000, to ask again
+```
+
+It exits 0 for a proven answer and 4 when there is none, so a script can tell. [Ask](ask.md) has the rest.
+
+## 4. Get a guide
+
+Ask how to do something and you get a step-by-step guide, written from the live site:
+
+```bash
+npx contextmachines ask "how to add a new client" --url localhost:3000
+```
+
+```
+✓ 3 steps · proven
+  Guide  contextmachines/guides/localhost-3000/add-a-new-client/guide.html · …/guide.md
+  Next   npx contextmachines guide check add-a-new-client checks it again, with no AI
+```
+
+Open `guide.html`: each step has a photo with the control to press highlighted. The guide's top line says one of three things:
+
+- **Proven**: every step ran, its check was measured by the browser, and the end page was confirmed.
+- **Walked**: every step was done and measured, but the end page wasn't confirmed. Look at the last photo.
+- **Not proven**: a step failed or was blocked, and it says where.
+
+A last press that can't be taken back (send, delete, pay) is shown highlighted and never pressed.
+
+## 5. Break the app, and check the guide
+
+Open `examples/invoice/index.html` and change the menu link's words `Clients` to `Customers`. The app reads the page when it starts, so stop it (Ctrl+C) and start it again:
 
 ```bash
 node examples/invoice/server.mjs
 ```
 
-Run the same test again:
+Check the guide:
 
 ```bash
-npx contextmachines test "open the Dashboard and check it shows £1,250.00 overdue" --url localhost:3000
+npx contextmachines guide check add-a-new-client
 ```
 
-It replays the saved test. The check no longer holds, so it asks the AI to try to finish the step. The AI can't make the page show the right amount either, so the test fails:
+It replays the guide's saved test with no AI. The link it presses is gone, so it says the guide is broken at that step and exits 1. The guide itself is left as it was. With `--ai claude-code`, an AI may find the renamed link: then it says **changed**, puts a redraft in the guide's `draft/` folder, and `npx contextmachines guide accept add-a-new-client` takes it.
+
+Undo the edit (`git checkout examples/invoice/index.html`), restart the app, and check again:
 
 ```
-  contextmachines · localhost:3000 · replay
-  open the Dashboard and check it shows £1,250.00 overdue
-  I will check: overdue is £1,250.00 on Dashboard
-
-  Opening the site…
-  Test:  open-the-dashboard-and-check-it-shows-6fe0b9  id a93b660d
-  Site:  http://localhost:3000/
-  Goal:  open the Dashboard and check it shows £1,250.00 overdue
-  State: saved, replaying now
-
-  This test passes when:
-    a. overdue is £1,250.00 on Dashboard   <- step 1              [measured]
-
-  1. Do: Press the Dashboard link in the top banner to open the Dashboard page. Then: Read the Dashboard and find the overdue amount, which should be £1,250.00.
-     Passes when: the page shows "£1,250.00"                      [measured]
-     and: the address contains "/dashboard"                       [measured]
-
-  ✗ 1  Open the Dashboard, then check overdue amount shown             12.7s
-       Clicking on 'Dashboard' link
-       the saved actions stopped short: what this step's saved actions were for
-       (its check didn't hold after them): asking the AI to finish it
-
-  Test:  open-the-dashboard-and-check-it-shows-6fe0b9
-  Site:  http://localhost:3000/
-  Goal:  open the Dashboard and check it shows £1,250.00 overdue
-  State: ran: FAIL
-
-  This test passes when:
-  ✗ a. overdue is £1,250.00 on Dashboard   <- step 1              [measured]
-
-  ✗ 1. Do: Press the Dashboard link in the top banner to open the Dashboard page. Then: Read the Dashboard and find the overdue amount, which should be £1,250.00.
-       Passes when: the page shows "£1,250.00"                    [measured]
-       and: the address contains "/dashboard"                     [measured]
-
-  ────────────────────────────────────────────────────────────────────────
-   FAIL      Step 1 of 1: Open the Dashboard, then check overdue amount shown
-   Expected  the page shows "£1,250.00"
-   Saw       "£1,250.00" isn't anywhere on the page; the nearest words on it: "£1,520.00"; what the tester saw: The Dashboard is open and shows Overdue as £1,520.00 (2 invoices), not £1,250.00, so the step's check is not met and I can't change the data to make it show
-   Where     localhost:3000/dashboard
-   Next      Watch the run to see where it went wrong. If the site is right, the goal's words may be off.
-  ────────────────────────────────────────────────────────────────────────
-  Ended on  http://localhost:3000/dashboard
-
-  ▶ Watch it  contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-101708/run.webm
-    Report    contextmachines/runs/open-the-dashboard-and-check-it-shows/20261128-101708/report.html
-    Saved     contextmachines/tests/localhost-3000/open-the-dashboard-and-check-it-shows-6fe0b9.json · replayed (--no-cache to plan afresh)
-  Accessibility: no accessibility issues found on 2 pages
-  13.6s · 0 of 1 step · on your Claude Code plan
+✓ How to add a new client · still works
 ```
 
-The box says what was expected, what was on the page instead, and where. It exits 1, so a script or CI job stops here. A failed run never replaces the saved test that passed.
+## 6. Next steps
 
-Undo the edit (`git checkout examples/invoice/index.html`) and restart the app.
-
-## 5. NOT SURE and BLOCKED
-
-**NOT SURE** means the tester could not measure that the goal was done, so it won't call it a pass. A save that isn't kept after a reload is one example. It is a real answer, not an error: watch the run, then make the goal more precise or check by hand.
-
-**BLOCKED** means something stood in the way: no account, a bot check, or the safety stop before paying, sending, posting or deleting on a real site. The result says what stopped it and what to do next.
-
-[When a test doesn't pass](test.md#when-a-test-doesnt-pass) and [How a test decides](test.md#how-a-test-decides) have the details.
-
-## 6. Run all saved tests
-
-With no goal, `test` replays every saved test in `contextmachines/tests/`:
-
-```bash
-npx contextmachines test
-```
-
-```
-  contextmachines · 1 saved test · contextmachines/tests · AI for drafts and healing: your Claude Code sign-in
-
-  ✓ PASS     open-the-dashboard-and-check-it-shows-6fe0b9 · localhost:3000 · 1/1 steps · 1.7s · replayed, no AI
-
-  Tests  1 passed · 0 failed · 0 not sure · 1.8s · no AI
-```
-
-[Run them all](test.md#run-them-all) has the options, such as running only the ones that failed last time.
-
-## 7. Next steps
-
-- **Your own site.** Run `npx contextmachines` for the guided start, or `npx contextmachines test "<goal>" --url <your address>`. [Testing with test](test.md) covers it in depth, and [Accounts and sign-in](accounts.md) covers pages behind a login.
-- **From your coding agent.** `npx contextmachines init` offers to add the skill and the MCP server for your agent, and asks before writing any file. [Coding agents and MCP](agents.md) has the details.
-- **In CI.** Commit `contextmachines/tests/` and replay them on every pull request, with no AI needed. [In CI](test.md#in-ci) shows how.
+- **Your own site.** Run `npx contextmachines` in your app's folder. After the first result it offers to let your coding agent use it.
+- **From your coding agent.** The MCP server gives it `ask_site`, `write_guide` and `check_guide` ([Coding agents and MCP](agents.md)).
+- **Keep guides true in CI.** Commit `contextmachines/guides/` and check them after every deploy ([Keep guides true in CI](guide.md#keep-guides-true-in-ci)).
+- **Test what should work.** `npx contextmachines test "<what should work>" --url <your address>` gives PASS or FAIL, measured by the browser ([Testing with test](test.md)).

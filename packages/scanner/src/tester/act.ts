@@ -13,7 +13,9 @@
  */
 import type { ElementHandle, Frame, Locator, Page, Request, Route } from "playwright";
 import { clerkTokenUrl, onProvider, ownerHeadersFor, type OwnerAccess } from "./access.ts";
-import { holdMs, type Action, type CachedAction, type Modifier, type Target } from "./types.ts";
+import { holdMs, type Action, type ActionRecord, type CachedAction, type Modifier, type Target } from "./types.ts";
+import { SECURE_FIELDS } from "./maskshot.ts";
+import { recordAction, type ActionPhotos } from "./record.ts";
 import { KNOWN_RULES, withoutSecrets } from "./cache.ts";
 import { bareTargets, observe } from "./observe.ts";
 import { realPage } from "./applog.ts";
@@ -120,6 +122,38 @@ function deniedWhy(words: string): string | undefined {
 export function iconTokenWords(name: string): string {
   const t = name.replace(/_+/g, " ");
   return /\s/.test(name.trim()) ? t : t.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/-+/g, " ");
+}
+
+/** The deny rules whose press can't be taken back: money moved, an order placed, a subscription, a message or invite sent, something deleted. */
+const FINAL_RULES = /paying or moving money|subscribing, booking or buying|placing an order|sending or publishing|deleting or cancelling/;
+
+/**
+ * The deny rule a press of this name trips when it can't be taken back (a send, an invite, a delete, a
+ * payment, an order), in the rule's own words; nothing for any other name, a bot check's control included.
+ * A guide stops before such a press and shows it as not pressed (D3).
+ */
+export function irreversiblePress(name: string): string | undefined {
+  const words = name.replace(/\s+/g, " ").trim();
+  const why = deniedWhy(words) ?? deniedWhy(iconTokenWords(words));
+  return why && FINAL_RULES.test(why) ? why : undefined;
+}
+
+/** Why a guide's saved stop (CachedAction stop) wasn't pressed, when its name trips no deny rule now. */
+export const GUIDE_STOP = "it wasn't pressed: it is the press a guide stopped before, which is never made";
+
+/** A text's words, in lower case: letters and digits only. */
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * A step's own title or intent names this control: every word of its name is in one of them. A guide's
+ * last press is only ever the one its last step names (guide-writer.ts finalStop).
+ */
+export function stepNames(step: { title?: string; intent?: string }, name: string): boolean {
+  const want = wordsOf(name);
+  return want.length > 0 && [step.title, step.intent].some((said) => {
+    const has = new Set(wordsOf(said ?? ""));
+    return want.every((w) => has.has(w));
+  });
 }
 
 /** Why a control with this name must not be pressed, or nothing when it may be. */
@@ -405,6 +439,9 @@ const BARE_SEND = /^(submit|send|send (it|now|request|enquiry|inquiry|details|fo
 /** Names that send only as a form's submit button ("Contact us", "Apply now"): elsewhere they open a page or a dialog. A filter's "Apply" isn't one. */
 const SUBMIT_SEND = /^(request|contact( us| me| sales| support)?|get in touch|apply now|message us|talk to (sales|us)|get (a |my )?(quote|demo|call ?back)|book (a )?(call|demo|meeting|consultation))$/i;
 
+/** Why a bare send (offsiteSendWhy) wasn't pressed: a guide whose last press it is stops there (guide-writer.ts finalStop). */
+export const FORM_SEND = "it sends a form to the site's owners";
+
 /**
  * Off a local address (localShopHost) and off a host the person marked as theirs
  * (RunOptions.ownedHost), a press that sends a form to the site's owners is refused like any send: a
@@ -417,7 +454,7 @@ export function offsiteSendWhy(o: { name: string; top: string; frameUrl?: string
   if (local) return undefined;
   const words = o.name.replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").trim();
   const link = Boolean(o.href && !/^(#|javascript:)/i.test(o.href));
-  if (!link && (BARE_SEND.test(words) || (o.submits && SUBMIT_SEND.test(words)))) return `"${words.slice(0, 60)}" wasn't pressed: it sends a form to the site's owners, and this site isn't a local address or one you've marked as yours (npx contextmachines accounts mine <host>)`;
+  if (!link && (BARE_SEND.test(words) || (o.submits && SUBMIT_SEND.test(words)))) return `"${words.slice(0, 60)}" wasn't pressed: ${FORM_SEND}, and this site isn't a local address or one you've marked as yours (npx contextmachines accounts mine <host>)`;
   if (o.details) return `"${words.slice(0, 60)}" wasn't pressed: ${o.details}, and this site isn't a local address or one you've marked as yours (npx contextmachines accounts mine <host>)`;
   return undefined;
 }
@@ -1089,7 +1126,7 @@ export function scopeOf(page: Page, t: Pick<Target, "frame">): Page | Frame | un
 /** A test id, as a CSS selector over the three attributes sites use. */
 const testIdSelector = (id: string) => ["data-testid", "data-test", "data-qa"].map((a) => `[${a}="${id.replace(/["\\]/g, "\\$&")}"]`).join(",");
 
-export type Located = { el: Locator } | { missing: string; /** More or fewer match than when it was saved: which is meant can't be told. */ ambiguous?: true };
+export type Located = { el: Locator; /** A named one found by its test id or address, not its name: its name may have changed. */ by?: "testid" | "address" } | { missing: string; /** More or fewer match than when it was saved: which is meant can't be told. */ ambiguous?: true };
 
 /**
  * A saved target, found again. A test saved before the rules had a number replays as it always did
@@ -1107,7 +1144,7 @@ export async function locateSaved(top: Page, target: Target, rules?: number, mov
   if (target.testid) {
     const el = page.locator(testIdSelector(target.testid)).filter({ visible: true });
     const n = await count(el);
-    if (n === 1) return { el };
+    if (n === 1) return target.name ? { el, by: "testid" } : { el };
     if (n > 1) return { missing: `${n} elements carry its test id`, ambiguous: true };
   }
   if (target.role === "box") return bareBox(page, target);
@@ -1152,7 +1189,7 @@ export async function locateSaved(top: Page, target: Target, rules?: number, mov
   if (n > target.nth && (target.of === undefined || n === target.of)) return { el: all.nth(target.nth) };
   if (target.name) {
     const el = await byAddress();
-    if (el) return { el };
+    if (el) return { el, by: "address" };
   }
   if (!n) return { missing: "it isn't on the page" };
   return { missing: `${n} match now, where ${target.of ?? "fewer"} did when it was saved`, ambiguous: true };
@@ -1434,7 +1471,7 @@ export async function explainError(message: string, o: { verb?: string; el?: Loc
  * ready yet (disabled, not shown, moving) gets the click's whole wait, as it always did; a checkbox,
  * radio or switch drawn hidden fails fast, so it is clicked through its label (`fast`).
  */
-async function pressClick(el: Locator, fast?: RegExp, mods?: Modifier[]): Promise<void> {
+async function pressClick(el: Locator, fast?: RegExp, mods?: Modifier[], /** Called once nothing is left but the press itself (the action's record). */ before?: () => Promise<void>): Promise<void> {
   // Keys held for the click (a Shift-click), held for the trial too.
   const held = mods?.length ? { modifiers: [...mods] } : {};
   try {
@@ -1450,6 +1487,7 @@ async function pressClick(el: Locator, fast?: RegExp, mods?: Modifier[]): Promis
       throw error;
     }
   }
+  await before?.();
   await el.click({ timeout: ACTION_MS, ...held });
 }
 
@@ -1986,8 +2024,17 @@ export type Outcome =
       selected?: "new" | "same";
       /** The form the field typed in, or the control pressed, belongs to (its key in the page), and whether the press was its submit control. */
       form?: { key: string; submits: boolean };
+      /** What a guide needs about it (a click, fill, select, press or open): its box and photo, read just before the press. */
+      record?: ActionRecord;
     }
-  | { blocked: string; label: string }
+  | {
+      blocked: string;
+      label: string;
+      /** A guide's stop (ActContext.stopShown): the control it stopped before, its box and photo. */
+      record?: ActionRecord;
+      /** A guide's stop: that press as a replay finds it again, marked never to be pressed (CachedAction stop). */
+      stop?: Extract<CachedAction, { type: "click" }>;
+    }
   | { error: string; label: string; /** A value it won't make up was needed: the --var name to pass. */ needs?: string; /** What kind of failure (covered, hidden, stale, disabled): the loop guards count them. */ kind?: ErrorKind };
 
 export interface ActContext {
@@ -2071,6 +2118,16 @@ export interface ActContext {
    * on a site that isn't theirs. `used`: the name of the press it let through in this action.
    */
   goalRemove?: { asks: readonly GoalRemove[]; used?: string };
+  /**
+   * Each click, fill, select, press and open gets a record (ActionRecord: its box and a photo just before
+   * the press), its photo saved here. Unset: no records (a run that keeps no media).
+   */
+  photos?: ActionPhotos;
+  /**
+   * A guide's run (D3): a press refused by the deny list still gets its record (its box and a photo), so the
+   * guide can show the control it stopped before. Nothing more is done: the press stays refused.
+   */
+  stopShown?: boolean;
 }
 
 /** At most this many typed values are kept for ownWordsOnly. */
@@ -2594,11 +2651,62 @@ const consentAnswered = new WeakMap<ActContext, number>();
 export async function act(ctx: ActContext, action: Exclude<Action, { type: "done" } | { type: "stuck" }> | CachedAction, target?: Target & { ref?: string }, to?: Target & { ref?: string }): Promise<Outcome> {
   const requests = watchRequests(ctx.page, ctx.tabs);
   try {
-    return await actOnce(ctx, action, target, requests.settle, to);
+    const out = await actOnce(ctx, action, target, requests.settle, to);
+    const taken = recorded.get(ctx);
+    recorded.delete(ctx);
+    if ("done" in out) return taken && !out.record ? { ...out, record: taken } : out;
+    // A guide's stop keeps the record of the control it stopped before (stopShown).
+    if ("blocked" in out && out.record) return out;
+    if (taken?.shot) ctx.photos?.drop(taken.shot);
+    return out;
   } finally {
     requests.stop();
   }
 }
+
+/**
+ * A saved control's name as the page's accessibility tree reads it now (as a look reads names): the saved
+ * target with that name, or as it was when none is read.
+ */
+async function nameNow(el: Locator, t: Target): Promise<Target> {
+  const tree = await el.ariaSnapshot({ timeout: 2000 }).catch(() => "");
+  const m = /^- [\w-]+ "((?:[^"\\]|\\.)*)"/.exec(tree);
+  const name = m ? m[1]!.replace(/\\(.)/g, "$1") : "";
+  return name && name !== t.name ? { ...t, name } : t;
+}
+
+/** This action's record, once taken (takeRecord): act puts it on the outcome when the action worked. */
+const recorded = new WeakMap<ActContext, ActionRecord>();
+
+/**
+ * Takes this action's record (record.ts recordAction), just before the press, when the run keeps
+ * records. The target's name and the value come masked; a value is only ever the placeholder the run
+ * shows, a secret's never.
+ */
+async function takeRecord(ctx: ActContext, el: Locator | ElementHandle<Element> | undefined, what: Pick<ActionRecord, "kind" | "target" | "value">, url?: string): Promise<void> {
+  if (!ctx.photos) return;
+  const masked = { ...what, ...(what.target ? { target: { role: what.target.role, name: ctx.mask(what.target.name) } } : {}), ...(what.value !== undefined ? { value: ctx.mask(what.value) } : {}) };
+  const taken = await recordAction(ctx.page, el, masked, { mask: ctx.mask, photos: ctx.photos, ...(url ? { url } : {}) });
+  // Taken again for the same action (tried once more after a cookie bar was answered): the earlier photo goes.
+  const earlier = recorded.get(ctx)?.shot;
+  if (earlier && earlier !== taken.shot) ctx.photos.drop(earlier);
+  recorded.set(ctx, taken);
+}
+
+/**
+ * The value a record shows for a typed value: its placeholder as written ("{admin.email}"); for a
+ * password box or a secure field (a card, a code) with none, its kind ("{password}", "{secret}");
+ * else the plain words typed (a made-up or given value, masked later).
+ */
+export function recordValue(raw: string, field: { password: boolean; secure: boolean }): string {
+  if (placeholderNames(raw).length) return raw;
+  if (field.password) return "{password}";
+  if (field.secure) return "{secret}";
+  return raw;
+}
+
+/** Runs in the page: whether a field is a secure one by its kind (maskshot.ts SECURE_FIELDS), painted over in every photo. */
+const SECURE_SELECTOR = SECURE_FIELDS.join(", ");
 
 /**
  * The value rules a typed value meets, for fill and type alike: "auto" made up to fit the field (never
@@ -2623,13 +2731,17 @@ async function valueToType<E extends { value: string; madeUp?: true }>(ctx: ActC
   return { entry, ...(facts ? { facts } : {}) };
 }
 
+/** A saved click's stop marks (CachedAction stop, sends), kept as it is acted on: a guide's stop is never pressed. */
+const savedStopOf = (action: object): { stop?: true; sends?: true } =>
+  "stop" in action && action.stop === true ? { stop: true, ...("sends" in action && action.sends === true ? { sends: true as const } : {}) } : {};
+
 async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" } | { type: "stuck" }> | CachedAction, target: (Target & { ref?: string }) | undefined, settle: () => Promise<number>, to?: Target & { ref?: string }): Promise<Outcome> {
   const { page, mask } = ctx;
   // A hover named by words (no number in the look): saved as the plain words it is, an item.
   const hoverBy = target ? undefined : hoverWords(action);
   let cached: CachedAction =
     hoverBy ? { type: "hover", target: { role: "item", name: hoverBy, nth: 0, of: 1 } }
-    : action.type === "click" || action.type === "hover" || action.type === "dblclick" || action.type === "rightclick" || action.type === "check" || action.type === "uncheck" ? ({ type: action.type, target: plain(target ?? (action as { target: Target }).target), ...((action.type === "click" || action.type === "dblclick" || action.type === "rightclick") && action.mods?.length ? { mods: [...action.mods] } : {}), ...(action.type === "dblclick" && typeof action.text === "string" && action.text.trim() ? { text: action.text.trim() } : {}) } as CachedAction)
+    : action.type === "click" || action.type === "hover" || action.type === "dblclick" || action.type === "rightclick" || action.type === "check" || action.type === "uncheck" ? ({ type: action.type, target: plain(target ?? (action as { target: Target }).target), ...((action.type === "click" || action.type === "dblclick" || action.type === "rightclick") && action.mods?.length ? { mods: [...action.mods] } : {}), ...(action.type === "dblclick" && typeof action.text === "string" && action.text.trim() ? { text: action.text.trim() } : {}), ...savedStopOf(action) } as CachedAction)
     : action.type === "long_press" ? { type: "long_press", target: plain(target ?? (action as { target: Target }).target), ms: holdMs(action.ms) }
     : action.type === "fill" || action.type === "select" ? { type: action.type, target: plain(target ?? (action as { target: Target }).target), value: action.value, ...("madeUp" in action && action.madeUp ? { madeUp: true as const } : {}) }
     : action.type === "type" ? { type: "type", value: action.value, ...("into" in action && action.into ? { into: action.into } : {}), ...("madeUp" in action && action.madeUp ? { madeUp: true as const } : {}) }
@@ -2656,7 +2768,7 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
    * The element: the one the actor named by number in the latest look, itself (live); or a saved
    * test's target found again by the rules it was saved under.
    */
-  const find = async (): Promise<{ el: Locator; live: boolean } | { error: string; kind: ErrorKind }> => {
+  const find = async (): Promise<{ el: Locator; live: boolean; by?: "testid" | "address" } | { error: string; kind: ErrorKind }> => {
     const t = target ?? (cached as { target: Target }).target;
     if (target?.ref) {
       const r = await locateLive(page, target.ref);
@@ -2666,7 +2778,7 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
       return again ? { el: again, live: true } : { error: r.missing, kind: "stale" };
     }
     const r = await locateSaved(page, t, ctx.rules, ctx.savedOrigin ? { savedOrigin: ctx.savedOrigin, start: ctx.start } : undefined);
-    return "el" in r ? { el: r.el, live: false } : { error: `can't find it: ${r.missing}`, kind: r.ambiguous ? "other" : "stale" };
+    return "el" in r ? { el: r.el, live: false, ...(r.by ? { by: r.by } : {}) } : { error: `can't find it: ${r.missing}`, kind: r.ambiguous ? "other" : "stale" };
   };
   /** How long the page took to answer, for the "slow" friction. */
   let settledMs = 0;
@@ -2676,6 +2788,24 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
   let landed = false;
   /** Words this action selected: whether the selection changed to them. */
   let selected: "new" | "same" | undefined;
+  /**
+   * A press the deny list refused, or a guide's saved stop: blocked. In a guide's run (stopShown) it first gets
+   * its record, its box and photo, read on the element found (it is never pressed), so the guide shows what it
+   * stopped before, by the name it has now; and the press as a replay finds it again, marked as a stop.
+   */
+  const stopAt = async (why: string, found?: { el: Locator; live: boolean; by?: "testid" | "address" }): Promise<Outcome> => {
+    if (!ctx.stopShown || !ctx.photos || !("target" in cached)) return { blocked: why, label };
+    const t = (cached as { target: Target }).target;
+    const at = found ?? (await find().then((f) => ("el" in f ? f : undefined)).catch(() => undefined));
+    const named = at?.by ? await nameNow(at.el, t) : t;
+    if (at) await takeRecord(ctx, at.el, { kind: "click", target: { role: named.role, name: named.name } }).catch(() => {});
+    const shown = recorded.get(ctx);
+    recorded.delete(ctx);
+    if (!shown || !at) return { blocked: why, label };
+    const info = at.live ? await at.el.evaluate(inspect, undefined, { timeout: 3000 }).catch(() => undefined) : undefined;
+    const kept = info ? await savedIdentity(page, at.el, t, info, mask).catch(() => t) : t;
+    return { blocked: why, label, record: shown, stop: { type: "click", target: kept, stop: true, ...(why.includes(FORM_SEND) ? { sends: true as const } : {}) } };
+  };
   // The checkout's mode, read once before anything in this action is inspected.
   if (ctx.pay) {
     ctx.pay.armed = false;
@@ -2708,12 +2838,22 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
         // A "send code / send link" button, in a run that signs in as a test account (never a visitor's).
         const sendCode = verb === "click" && Boolean(ctx.codeSends) && !ctx.visitor && sendCodeWords(cached.target.name);
         const pressName = cached.target.name;
+        // A guide's saved stop: found and shown, never pressed, whatever the rules would let through here. Outside a
+        // guide's own run (a suite, a plain test) it isn't even looked for, so no heal there can press it instead.
+        if (cached.type === "click" && cached.stop) {
+          // Refused as a form's send when it was saved (sends): read as one again, so the guide's stop says the same on replay.
+          const why = irreversiblePress(pressName) ?? offsiteSendWhy({ name: pressName, top: page.url(), ...(cached.sends ? { submits: true } : {}), ...(ctx.ownedHost ? { ownedHost: true } : {}) }) ?? (cached.sends ? `"${squash(pressName).slice(0, 60)}" wasn't pressed: ${FORM_SEND}` : GUIDE_STOP);
+          if (!ctx.stopShown) return { blocked: why, label };
+          const at = await find();
+          if ("error" in at) return { error: at.error, label, kind: at.kind };
+          return stopAt(why, at);
+        }
         const pressRefused = () => (sendCode ? undefined : refusedPress(pressName, ctx) ?? (ctx.visitor ? refusedSignedOut(pressName) : undefined));
         const refused = pressRefused();
         // Only money words: it may be a record's own title ("Fix payment bug"), read once it is found; else refused now.
         // A delete-only name on a local page may be a lying label (visibleAllows): read once it is found.
         // A long, title-like name with a delete-like word in it ("Wipe Was A Movie - Rust 1 hour, 50 minutes") may be a plain link to a page: read once it is found.
-        if (refused && !moneyOnly(cached.target.name) && !(ctx.localAsk && localShopHost(page.url()) && removingOnly(cached.target.name)) && !(removingOnly(cached.target.name) && titleLike(cached.target.name))) return { blocked: refused, label };
+        if (refused && !moneyOnly(cached.target.name) && !(ctx.localAsk && localShopHost(page.url()) && removingOnly(cached.target.name)) && !(removingOnly(cached.target.name) && titleLike(cached.target.name))) return stopAt(refused);
         const found = await find();
         if ("error" in found) return { error: found.error, label, kind: found.kind };
         el = found.el;
@@ -2738,7 +2878,7 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
         if (refused) {
           ctx.record = (await el.evaluate(recordOf, undefined, { timeout: 3000 }).catch(() => null)) ?? undefined;
           const again = pressRefused();
-          if (again && !visibleAllows(info, ctx) && !contentLink(info)) return { blocked: again, label };
+          if (again && !visibleAllows(info, ctx) && !contentLink(info)) return stopAt(again, found);
         }
         if (sendCode) {
           // Its name in the page must be the same words, then its host, its form and the count.
@@ -2746,7 +2886,8 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
           if (why) return { blocked: why, label };
         }
         const stop = refusedControl(info, ctx, page.url(), sendCode);
-        if (stop) return offLinkOutcome(stop, ctx, label);
+        // A guide's run shows the press it stopped before (a form's Submit), as for a name the deny list refused.
+        if (stop) return ctx.stopShown && !stop.off ? stopAt(stop.why, found) : offLinkOutcome(stop, ctx, label);
         // Only reopens the cookie choices, or says yes to a consent wall: not pressed, and the actor goes on (a "no", never the run's stop).
         const consent = ctx.aboutCookies ? undefined : (reopensConsent(info.name || cached.target.name) ?? acceptsConsent(info.name || cached.target.name, info.consentLayer ? "consent" : info.dialog));
         if (consent) {
@@ -2795,6 +2936,8 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
             ({ said, selected } = selectedSaid(words, was));
             break;
           }
+          // Ticking a box is a click to a person reading a guide.
+          if (verb === "check" || verb === "uncheck") await takeRecord(ctx, el, { kind: "click", target: found.by ? await nameNow(el, (cached as { target: Target }).target) : (cached as { target: Target }).target });
           const other = await otherPress(ctx, el, verb, (cached as { target: Target }).target.role, label, { ...(held ? { mods: held } : {}), ...(cached.type === "long_press" ? { ms: cached.ms } : {}) });
           if (other) return other;
           if (info.submits) {
@@ -2803,8 +2946,11 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
           }
           break;
         }
+        const clicked = el;
+        // Found by its test id or address, not its name: its record says the name it has now (a guide's words).
+        const clickedTarget = found.by ? await nameNow(el, cached.target) : cached.target;
         try {
-          await pressClick(el, TOGGLES.has(cached.target.role) ? /not visible/ : undefined, held);
+          await pressClick(el, TOGGLES.has(cached.target.role) ? /not visible/ : undefined, held, () => takeRecord(ctx, clicked, { kind: "click", target: clickedTarget }));
         } catch (error) {
           // A styled checkbox (hidden, or under its own drawing) is clicked as a person clicks it:
           // through its label, whose words are read and refused first, as the box's own are.
@@ -2890,6 +3036,11 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
         if ("refused" in typed) return { error: `didn't type it: ${typed.refused}`, label, ...(password ? { needs: "password" } : {}) };
         if (shownBox) label = `${label} (${SHOWN_PASSWORD_NOTE})`;
         const field = el;
+        // Taken before the cover's card can go up for a stored value: the photo is of the page.
+        if (ctx.photos) {
+          const secure = entry.type === "fill" && !password && (await field.evaluate((e, sel) => e.matches(sel), SECURE_SELECTOR, { timeout: 2000 }).catch(() => true));
+          await takeRecord(ctx, field, { kind: entry.type, target: found.by ? await nameNow(field, entry.target) : entry.target, value: entry.type === "select" ? entry.value : recordValue(entry.value, { password: password || shownBox, secure }) });
+        }
         if (entry.type === "fill") {
           if (ctx.beforeKey && !(await ctx.beforeKey(field))) return { error: KEY_REFUSED, label };
           const into = await enter(field, typed.value);
@@ -2905,10 +3056,13 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
         // the look said had focus (named, so it is saved), or whatever has focus now.
         const entry: Extract<CachedAction, { type: "type" }> = cached;
         let live = false;
+        /** The saved field was found by its test id or address: its record says the name it has now. */
+        let intoBy = false;
         if (entry.into && !target?.ref) {
           const r = await locateSaved(page, entry.into, ctx.rules, ctx.savedOrigin ? { savedOrigin: ctx.savedOrigin, start: ctx.start } : undefined);
           if (!("el" in r)) return { error: `can't find the field it typed into: ${r.missing}`, label, kind: r.ambiguous ? "other" : "stale" };
           el = r.el;
+          intoBy = Boolean(r.by);
           await el.focus({ timeout: 3000 });
         } else if (target?.ref) {
           const r = await locateLive(page, target.ref);
@@ -2969,6 +3123,13 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
         const shownBox = !password && placeholderNames(v.entry.value).some(isPasswordName) && !ctx.visitor && (await visibleTestPassword(el, page.url()));
         const typed = valueFor(v.entry.value, made.values, password, shownBox);
         if ("refused" in typed) return { error: `didn't type it: ${typed.refused}`, label, ...(password ? { needs: "password" } : {}) };
+        // Typing into a field is a fill to a person reading a guide.
+        if (ctx.photos) {
+          const secure = !password && (await el.evaluate((e, sel) => e.matches(sel), SECURE_SELECTOR, { timeout: 2000 }).catch(() => true));
+          const saidBox = into ?? (info.name ? { role: "textbox", name: info.name, nth: 0 } : undefined);
+          const box = saidBox && intoBy ? await nameNow(el, saidBox) : saidBox;
+          await takeRecord(ctx, el, { kind: "fill", ...(box ? { target: { role: box.role, name: box.name } } : {}), value: recordValue(v.entry.value, { password: password || shownBox, secure }) });
+        }
         if (ctx.beforeKey && !(await ctx.beforeKey(el))) return { error: KEY_REFUSED, label };
         const typedInto = await enter(el, typed.value);
         if (password || placeholderNames(v.entry.value).length) ctx.secretFields?.add(typedInto);
@@ -3042,6 +3203,12 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
             if (stop) return offLinkOutcome({ ...stop, why: `${cached.key} wasn't pressed: ${stop.why.replace("wasn't pressed", "is the option it would choose")}` }, ctx, label);
           }
           if (info.submits && (info.kind === "control" || cached.key === "Enter")) unsentFields = () => focused.evaluate(unsent);
+        }
+        // The key goes to what has focus: its box, when it is an element on the page (not the page itself).
+        if (ctx.photos) {
+          const focus = (await page.evaluateHandle(deepFocus).catch(() => undefined))?.asElement() as ElementHandle<Element> | null | undefined;
+          const at = focus && !(await focus.evaluate((e) => e === e.ownerDocument.body || e === e.ownerDocument.documentElement).catch(() => true)) ? focus : undefined;
+          await takeRecord(ctx, at, { kind: "press", value: cached.key });
         }
         if (ctx.pay?.armed) ctx.pay.finalPresses.n++;
         await page.keyboard.press(cached.key === "Space" ? " " : (edit?.key ?? cached.key));
@@ -3456,6 +3623,8 @@ async function actOnce(ctx: ActContext, action: Exclude<Action, { type: "done" }
         const went = Date.now();
         await page.goto(to, { timeout: 20_000, waitUntil: "domcontentloaded" });
         settledMs = Date.now() - went;
+        // Of the page opened (nothing is pressed). An emailed link is named by its placeholder, never its address.
+        await takeRecord(ctx, undefined, { kind: "open" }, usesPlaceholder(cached.url) ? cached.url : undefined);
         break;
       }
       case "wait":

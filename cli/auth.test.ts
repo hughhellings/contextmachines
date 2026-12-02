@@ -4,7 +4,7 @@
 //   node --test cli/auth.test.ts
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -25,6 +25,7 @@ import { signedInCheckFor, upgradeSignInSteps } from "./signin.ts";
 import { ignoreAuth } from "./test-command.ts";
 import { uiPage } from "./ui-page.ts";
 import { safetyLine } from "./ui-server.ts";
+import { assertMode } from "./bench/modes.ts";
 
 const temp = (p = "cm-auth-") => mkdtempSync(join(tmpdir(), p));
 
@@ -297,13 +298,13 @@ describe("accounts, their secrets, and what reaches the AI", () => {
     markMine(out, "127.0.0.1:4000");
     assert.equal(isMine(out, "127.0.0.1:4000"), true);
     assert.equal(isMine(out, "ci.example.com", "ci.example.com"), true, "CI names its host with --owner-host");
-    assert.equal(statSync(ownedPathFor(out)).mode & 0o777, 0o600);
-    assert.equal(statSync(join(out, ".auth")).mode & 0o777, 0o700);
+    assertMode(ownedPathFor(out), 0o600);
+    assertMode(join(out, ".auth"), 0o700);
     ignoreAuth(out);
     assert.match(readFileSync(join(out, ".gitignore"), "utf8"), /^\.auth\/$/m);
     const f = fileStore(join(out, ".auth", "secrets.json"));
     f.set("k", "v-123456");
-    assert.equal(statSync(join(out, ".auth", "secrets.json")).mode & 0o777, 0o600);
+    assertMode(join(out, ".auth", "secrets.json"), 0o600);
   });
 });
 
@@ -332,7 +333,7 @@ describe("the accounts command", () => {
     }
     const stored = JSON.parse(readFileSync(join(dir, "contextmachines", ".auth", "secrets.json"), "utf8")) as Record<string, string>;
     assert.equal(stored["127.0.0.1:4555/admin/password"], pw);
-    assert.equal(statSync(join(dir, "contextmachines", ".auth", "secrets.json")).mode & 0o777, 0o600);
+    assertMode(join(dir, "contextmachines", ".auth", "secrets.json"), 0o600);
     const text = [...said, ...errs].join("");
     assert.match(text, /password set/);
     assert.equal(leakHits({ pw }, [{ where: "accounts output", text }]).length, 0, text);

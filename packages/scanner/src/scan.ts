@@ -10,6 +10,7 @@ import { fixesFor, SENTENCE, type FieldState, type Rejection } from "./form-valu
 import { CRASH_WORDS, findJourneys, JOURNEYS_LEAST_MS, JOURNEYS_MOST_MS, JourneyWalk, readStep, signUpJourney, STEP_STILL_MORE_MS, STEP_STILL_MS, STEP_WAIT_MS, stepSettled, stopOf, stopOfField, type Drive, type JourneyHints, type JourneyReport, type ScreenNow, type WalkedJourney } from "./journeys.ts";
 import { PAGE_TURNER, nothingOwn, otherState, pressOrder, remember, uniqueCount, type Control, type PressMemory } from "./priorities.ts";
 import { answerSessionReads, isLocalHost, NOWHERE_PATH, oneRowOf, proxyPrefix, readWall, sameWords, Seal, serverDecides, SIGN_IN_PATH, STAND_IN_EMAIL, standInRefusal, WALL_WORDS, type Drawing, type Reply, type SealVerdict, type StandInConfig, type StandInReport, type Wall } from "./stand-in.ts";
+import { startBlock } from "./tester/botwall.ts";
 
 export { mergeChecks, SAYS_PAID } from "./checks.ts";
 export { standInRefusal } from "./stand-in.ts";
@@ -278,6 +279,8 @@ export interface ScanResult {
   startTitle?: string;
   /** The start page's answer asked for credentials (WWW-Authenticate): a sign-in, not a bot wall. */
   startAsksSignIn?: boolean;
+  /** The start page was a block page (tester/botwall.ts startBlock): a 401 or 403 with a few words and nothing of a site. */
+  startBlockPage?: boolean;
   /** Why the start page couldn't be loaded at all (the network or its certificate), when it couldn't. */
   startError?: string;
   /**
@@ -4345,6 +4348,7 @@ async function crawlSite(config: ScanConfig, env: Record<string, string | undefi
           const title = await page.title().catch(() => "");
           if (title.trim()) result.startTitle = title.trim().slice(0, 120);
           if (response.headers()["www-authenticate"]) result.startAsksSignIn = true;
+          else if ((status === 401 || status === 403) && (await startBlock(page, response))) result.startBlockPage = true;
         }
         if (stage === "opening") moveTo("exploring");
         const landedUrl = new URL(page.url());

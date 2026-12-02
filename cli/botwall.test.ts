@@ -457,11 +457,12 @@ describe("a task list on a site whose bot check stops a task", () => {
     writeSuggested(suggestedPathFor(o.outDir, site.url), site.url, tasksFrom({ tasks: TASKS }));
     const exit = await runFromUrl({ ...o, pick: "1,2,3" });
     assert.equal(exit, TEST_EXIT.unsure, `${o.said.join("\n")}\n${o.out.text}`);
-    assert.match(o.out.text, /⊘ BLOCKED +.*\n {4}Blocked by the site's bot check \(Cloudflare's bot check\) · Context Machines doesn't get past bot checks/);
-    assert.match(o.out.text, /Task 2\/3 {2}Open the about page · not run: the site's bot check stopped the browser/);
-    assert.match(o.out.text, /Task 3\/3 {2}Open the deals page · not run: the site's bot check stopped the browser/);
-    assert.match(o.out.text, /Tests {2}0 passed · 0 failed · 0 not sure · 1 blocked · 2 not run/);
-    assert.match(o.out.text, /2 tasks not run: the site's bot check stopped the browser\n/);
+    assert.match(o.out.text, /⊘ Open the members page and see the members area .*\n {5}→ the site's bot check \(Cloudflare's bot check\) stopped the browser; Context Machines doesn't get past bot checks/);
+    assert.match(o.out.text, /– Open the about page · not run\n {5}→ the site's bot check stopped the browser/);
+    assert.match(o.out.text, /– Open the deals page · not run\n {5}→ the site's bot check stopped the browser/);
+    assert.match(o.out.text, /Tests {2}1 blocked \| 2 not run \| 0 passed \(3\)/);
+    assert.match(o.out.text, /Not run {2}– Open the about page\n {15}the site's bot check stopped the browser\n/);
+    assert.match(o.out.text, /\n {3}fix: Context Machines never gets past a bot check/, "what to do, in the BLOCKED section");
     assert.doesNotMatch(o.out.text, /FAIL/);
     assert.ok(!ai.asked.some((a) => /^Goal(?: of the whole test)?: Open the (about|deals) page$/m.test(a.question)), "no AI asked for the tasks not run");
     assert.equal(site.clicked, 0);
@@ -472,7 +473,7 @@ describe("a task list on a site whose bot check stops a task", () => {
     const o = urlOptions(ai, { explore: true });
     const exit = await runFromUrl(o);
     assert.equal(exit, TEST_EXIT.unsure, `${o.said.join("\n")}\n${o.out.text}`);
-    const pageFile = /Site {2}\s+(\S+index\.html)/.exec(o.out.text)?.[1];
+    const pageFile = /Site {2}(\S+index\.html)/.exec(o.out.text)?.[1];
     assert.ok(pageFile, o.out.text);
     const runs = join(o.outDir, "runs");
     const explore = readdirSync(runs).find((f) => f.includes("-explore-"))!;
@@ -506,10 +507,10 @@ describe("the saved tests of a site whose bot check stops one", () => {
     const exit = await runSuite({ outDir, testsDir, vars: {}, mask: (w) => w, ai: undefined, out, c: colors(false), json: false, signedOut: true, minutes: 2, maxActions: 25, allowHosts: [], headed: false, wallWaitMs: STAYS_MS,
       usage: (w) => (said.push(w), 2), couldNot: (w) => (said.push(w), 3) });
     assert.equal(exit, TEST_EXIT.unsure, `${said.join("\n")}\n${out.text}`);
-    assert.match(out.text, /Blocked by the site's bot check \(Cloudflare's bot check\)/);
-    assert.match(out.text, /open-the-deals-page .*· not run: the site's bot check stopped the browser/);
-    assert.match(out.text, /0 passed · 0 failed · 0 not sure · 1 blocked · 1 not run/);
-    assert.match(out.text, /1 test not run: the site's bot check stopped the browser/);
+    assert.match(out.text, /→ the site's bot check \(Cloudflare's bot check\) stopped the browser/);
+    assert.match(out.text, /– Open the deals page · not run\n {5}→ the site's bot check stopped the browser/);
+    assert.match(out.text, /Tests {2}1 blocked \| 1 not run \| 0 passed \(2\)/);
+    assert.match(out.text, /Not run {2}– Open the deals page\n {15}the site's bot check stopped the browser/);
     assert.doesNotMatch(out.text, /FAIL/);
     assert.equal(statSync(dealsFile).mtimeMs, dealsAt, "the test not run was left as it was");
     assert.equal(readdirSync(join(outDir, "runs")).length, 1, "only the walled test opened the browser");

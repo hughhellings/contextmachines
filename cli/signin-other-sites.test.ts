@@ -257,7 +257,7 @@ describe("a code no one can type is never asked for", () => {
       });
       // --setup: BLOCKED (exit 4). The saved suite says a test whose sign-in was blocked "couldn't run" (exit 3), as it always has.
       assert.equal(r.code, setup ? 4 : 3, r.out);
-      assert.match(r.out, setup ? /BLOCKED CODE_NEEDS_PERSON: coder signs in with a code by email/ : /couldn't run: CODE_NEEDS_PERSON: coder signs in with a code by email/);
+      assert.match(r.out, setup ? /BLOCKED CODE_NEEDS_PERSON: coder signs in with a code by email/ : /couldn't run\n\s*→ CODE_NEEDS_PERSON: coder signs in with a code by email/);
       assert.match(r.out, /nothing was sent/);
       assert.doesNotMatch(r.out, /PASS/);
       assert.equal(site.hits().length, hitsBefore, `the site saw nothing: ${site.hits().slice(hitsBefore).join(", ")}`);

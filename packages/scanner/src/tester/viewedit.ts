@@ -183,7 +183,7 @@ export function editedPlanProblem(steps: readonly SavedStep[]): string | undefin
 // Keep or edit, right after the planned view prints and before the first action.
 
 /** The question asked at the planned view. */
-export const KEEP_EDIT_PROMPT = "Enter = keep and run, e = edit, q = quit";
+export const KEEP_EDIT_PROMPT = "Enter run · e edit · q quit";
 
 /** The notes at the top of the text the editor opens (lines starting with "#" are never read). */
 export const EDITOR_NOTES = [

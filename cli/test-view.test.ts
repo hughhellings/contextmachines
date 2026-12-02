@@ -9,6 +9,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { stripVTControlCharacters } from "node:util";
 import type { Browser } from "playwright";
 import { expected } from "../packages/scanner/src/tester/check.ts";
 import { writeSaved, type SavedTest } from "../packages/scanner/src/tester/cache.ts";
@@ -516,8 +517,10 @@ describe("whole runs: the planned view's hook changes no verdict, and --json is 
     for (const k of ["ok", "exit", "goal", "url", "verdict", "steps", "passed", "ms", "ai", "files"]) assert.ok(keys.has(k), k);
     assert.ok(![...keys].some((k) => /view|bullet|passesWhen/i.test(k)), [...keys].join(","));
     assert.doesNotMatch(out, /This test passes when|Passes when:/);
-    assert.match(err, /State: saved, replaying now/);
-    assert.match(err, /State: ran: PASS/);
-    assert.match(err, /✓ 1\. Do: Click the Show welcome button/);
+    // The views as they read on screen: CI turns colour on (term.ts colorWanted), and the words are what's checked.
+    const plainErr = stripVTControlCharacters(err);
+    assert.match(plainErr, /○ \[?127\.0\.0\.1:\d+\]? press Show welcome and check it says "Welcome aboard"\n {5}○ do {4}Click the Show welcome button\n/);
+    assert.match(plainErr, /\n {3}saved, replaying now\n/);
+    assert.match(plainErr, /\n {3}✓ press Show welcome and check it says "Welcome aboard" [\d.]+s\n {5}✓ do {4}Show the welcome [\d.]+s · measured · replayed\n/);
   });
 });

@@ -49,6 +49,27 @@ async function secretShown(page: Page, fields?: SecretFields): Promise<boolean> 
 /** How often a masked photo is sent once raw frames have stopped. */
 export const MASKED_EVERY_MS = 1000;
 
+/** How long stopping waits on each browser call before letting go. */
+export const STOP_WAIT_MS = 2000;
+
+/** Waits for `p` (ignoring its failure), but no longer than `ms`. */
+export async function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      p.then(
+        () => {},
+        () => {},
+      ),
+      new Promise<void>((r) => {
+        timer = setTimeout(r, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** How long the screen may go without a frame before a photo is taken instead. */
 const QUIET_MS = 1000;
 
@@ -136,8 +157,9 @@ export async function screencast(page: Page, onFrame: (frame: Frame) => void, o:
       stopped = true;
       if (ticker) clearInterval(ticker);
       if (quiet) clearInterval(quiet);
-      await session.send("Page.stopScreencast").catch(() => {});
-      await session.detach().catch(() => {});
+      // Once the browser is closed (a Stop), a CDP call can wait forever on Windows: each is given a short while, then let go.
+      await settleWithin(session.send("Page.stopScreencast"), STOP_WAIT_MS);
+      await settleWithin(session.detach(), STOP_WAIT_MS);
     },
   };
 }

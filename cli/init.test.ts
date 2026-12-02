@@ -8,7 +8,7 @@ import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { AI_CHOICES } from "./ai.ts";
-import { CONFIG_FILE, detectAi, detectUrl, readProjectConfig, runInit, type InitOptions, type Probes } from "./init.ts";
+import { agentOfferFor, agentsFound, answeringHere, CONFIG_FILE, detectAi, detectUrl, readProjectConfig, runInit, type Probes } from "./init.ts";
 import { visibleWidth } from "./term.ts";
 import { WORDMARK_MIN_COLUMNS, wordmark } from "./wordmark.ts";
 
@@ -55,7 +55,7 @@ class Screen extends Writable {
  * One run, answered the way a person would: each [question, keys] waits for its question on screen,
  * then presses the keys one at a time. A question that never comes fails the test by timing out.
  */
-async function run(cwd: string, args: string[], script: [RegExp, string[]][] = [], options: { tty?: boolean; probes?: Partial<Probes>; learn?: InitOptions["learn"]; columns?: number } = {}) {
+async function run(cwd: string, args: string[], script: [RegExp, string[]][] = [], options: { tty?: boolean; probes?: Partial<Probes>; columns?: number } = {}) {
   const tty = options.tty ?? script.length > 0;
   const input = new PassThrough() as unknown as NodeJS.ReadStream & PassThrough;
   input.isTTY = tty;
@@ -73,7 +73,7 @@ async function run(cwd: string, args: string[], script: [RegExp, string[]][] = [
     steps.shift();
     keys.forEach((key, i) => setTimeout(() => input.write(key), i + 1));
   };
-  const code = await runInit(args, { cwd, input, output: out as unknown as NodeJS.WriteStream, errors: errors as unknown as NodeJS.WriteStream, probes: { ...NOTHING, ...options.probes }, ...(options.learn ? { learn: options.learn } : {}) });
+  const code = await runInit(args, { cwd, input, output: out as unknown as NodeJS.WriteStream, errors: errors as unknown as NodeJS.WriteStream, probes: { ...NOTHING, ...options.probes } });
   assert.deepEqual(steps.map(([q]) => q), [], "every question was asked");
   return { code, out: out.plain, errors: errors.plain };
 }
@@ -356,7 +356,7 @@ describe("the config file", () => {
     assert.equal(code, 0);
     assert.equal(text(CONFIG_FILE), "{ broken");
     assert.match(out, /isn't valid JSON: left as it is/);
-    assert.match(out, /Next: npx contextmachines learn http:\/\/localhost:3000/);
+    assert.match(out, /Next: npx contextmachines test "<what a visitor does>" --url http:\/\/localhost:3000/);
     assert.throws(() => readProjectConfig(dir), /isn't valid JSON/);
   });
 
@@ -375,12 +375,12 @@ describe("the config file", () => {
 describe("without a person", () => {
   it("--yes works off a terminal, and asks nothing", async () => {
     write("package.json", JSON.stringify({ scripts: { dev: "vite" } }));
-    const { code, out } = await run(dir, ["--yes"], [], { tty: false, learn: () => assert.fail("--yes never starts a run"), probes: { browserInstalled: async () => false, installBrowser: async () => assert.fail("--yes never downloads") } });
+    const { code, out } = await run(dir, ["--yes"], [], { tty: false, probes: { browserInstalled: async () => false, installBrowser: async () => assert.fail("--yes never downloads") } });
     assert.equal(code, 0);
     assert.equal(readProjectConfig(dir).url, "http://localhost:5173");
     assert.equal(readProjectConfig(dir).ai, "none");
     assert.doesNotMatch(out, /\x1b/);
-    assert.match(out, /Next: npx playwright\S* install chromium && npx contextmachines learn\n/);
+    assert.match(out.replace(/\n {3}/g, " "), /Next: npx playwright\S* install chromium && npx contextmachines test "<what a visitor does>" --url http:\/\/localhost:5173\n/);
   });
 
   it("off a terminal without --yes it says what to run in one line, and exits 2", async () => {
@@ -420,7 +420,7 @@ describe("after the changes", () => {
     assert.equal(code, 0);
     assert.equal(installs, 1);
     assert.match(out, /Browser installed/);
-    assert.match(out, /Next: npx contextmachines learn\n/);
+    assert.match(out, /Next: npx contextmachines test "<what a visitor does>" --url http:\/\/localhost:3000\n/);
   });
 
   it("says the command when the download fails or is declined", async () => {
@@ -429,21 +429,21 @@ describe("after the changes", () => {
     assert.match(failed.out, /Try it yourself: npx playwright\S* install chromium/);
   });
 
-  it("learns the app when asked, and hands back its exit code", async () => {
-    const asked: string[] = [];
-    const { code } = await run(dir, [], [...ANSWERED, [/◆  Learn your app now\?/, [ENTER]]], { learn: (url) => (asked.push(url), 3) });
-    assert.equal(code, 3);
-    assert.deepEqual(asked, ["http://localhost:3000"]);
+  it("never asks to learn: learn is a command of its own; it ends with one next command", async () => {
+    const { code, out } = await run(dir, [], ANSWERED);
+    assert.equal(code, 0);
+    assert.doesNotMatch(out, /Learn your app now|npx contextmachines learn/);
+    assert.equal(out.match(/Next:/g)?.length, 1);
   });
 
-  it("doesn't start with yes when nothing answers at the address, and ends with the next command", async () => {
-    const { code, out } = await run(dir, [], [[/Nothing's answering yet/, [DOWN, ENTER]], ...ANSWERED.slice(1), [/start your app first/, [ENTER]]], { learn: () => assert.fail("not asked for"), probes: { reachable: async () => false } });
+  it("nothing answering: no menu of what now, the address question says what to do", async () => {
+    const { code, out } = await run(dir, [], [[/◆  Where does your app run\?/, [ENTER]], [/Nothing answers at http:\/\/localhost:3000\. Type where your app runs/, [..."localhost:3000", ENTER]], [/Press Enter to keep it anyway/, [ENTER]], ...ANSWERED.slice(1)], { probes: { reachable: async () => false } });
     assert.equal(code, 0);
-    assert.match(out, /Next: npx contextmachines learn\n/);
+    assert.doesNotMatch(out, /Nothing's answering yet/);
   });
 
   it("says the changes stay when stopped after they were made", async () => {
-    const { code, out } = await run(dir, [], [...ANSWERED, [/◆  Learn your app now\?/, [CTRL_C]]], { learn: () => assert.fail("not asked for") });
+    const { code, out } = await run(dir, [], [...ANSWERED, [/◆  No browser yet/, [CTRL_C]]], { probes: { browserInstalled: async () => false } });
     assert.equal(code, 130);
     assert.match(out, /The changes above stay/);
     assert.ok(readProjectConfig(dir).url);
@@ -567,7 +567,7 @@ describe("finding the app by itself", () => {
 
   it("never lets Enter land on a dead address", async () => {
     write(CONFIG_FILE, JSON.stringify({ url: "http://localhost:4999" }));
-    const { out } = await run(dir, [], [[/Start your app with/, ["n"]], [/Nothing's answering yet/, [ENTER]], [/Type the address/, [ENTER]], [/Nothing answers at http:\/\/localhost:4999/, [..."http://localhost:4111"]], [/localhost:4111/, [ENTER]], [/Press Enter to keep it/, [ENTER]], ...REST, [/◆  Apply these changes\?/, ["n"]]], {
+    const { out } = await run(dir, [], [[/Start your app with/, ["n"]], [/Type the address/, [ENTER]], [/Nothing answers at http:\/\/localhost:4999/, [..."http://localhost:4111"]], [/localhost:4111/, [ENTER]], [/Press Enter to keep it/, [ENTER]], ...REST, [/◆  Apply these changes\?/, ["n"]]], {
       probes: { reachable: async () => false },
     });
     assert.match(out, /Nothing answers at http:\/\/localhost:4999\. Type where your app runs/);
@@ -576,14 +576,11 @@ describe("finding the app by itself", () => {
   it("starts the app on one yes, uses the address it really came up on, and stops it at the end", async () => {
     let starts = 0;
     let up = false;
-    const { code } = await run(dir, [], [[/Start your app with npm run dev/, [ENTER]], ...REST, [/◆  Apply these changes\?/, ["y"]], [/◆  Learn your app now\?/, [ENTER]]], {
+    const { code } = await run(dir, [], [[/Start your app with npm run dev/, [ENTER]], ...REST, [/◆  Apply these changes\?/, ["y"]]], {
       probes: { reachable: async () => up, startDev: async () => ((starts++, (up = true)), server("http://localhost:5180")) },
-      learn: (url) => {
-        assert.equal(url, "http://localhost:5180");
-        assert.deepEqual(stopped, [], "still running while it learns");
-      },
     });
     assert.equal(code, 0);
+    assert.equal(readProjectConfig(dir).url, "http://localhost:5180");
     assert.equal(starts, 1);
     assert.deepEqual(stopped, ["http://localhost:5180"]);
   });
@@ -595,7 +592,7 @@ describe("finding the app by itself", () => {
   });
 
   it("says a dev command that didn't come up, and still asks where the app is", async () => {
-    const { out } = await run(dir, [], [[/Start your app/, [ENTER]], [/Nothing's answering yet/, [CTRL_C]]], { probes: { reachable: async () => false, startDev: async () => undefined } });
+    const { out } = await run(dir, [], [[/Start your app/, [ENTER]], [/Type the address/, [CTRL_C]]], { probes: { reachable: async () => false, startDev: async () => undefined } });
     assert.match(out, /npm run dev was stopped/);
     assert.match(out, /may have started on a[\s│]+port/);
     assert.doesNotMatch(out, /didn't answer/); // an app that picked its own port did start
@@ -692,11 +689,11 @@ describe("an app from another folder on the same port", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   const probes = { listeners: async () => [{ port: 5301, cwd: "/somewhere/else" }] };
 
-  it("isn't called this app, and learning it isn't the default", async () => {
-    const asked: string[] = [];
-    const { out } = await run(dir, ["--url", "http://localhost:5301"], [[/◆  Give your coding agent the map\?/, [ENTER]], [/◆  Set up your coding agents\?/, [ENTER]], [/◆  Apply these changes\?/, [ENTER]], [/◆  Learn your app now\?/, [ENTER]]], { probes, learn: (url) => (asked.push(url), 3) });
-    assert.match(out, /That's another folder's app at .*localhost:5301/);
-    assert.deepEqual(asked, []);
+  it("isn't learned or run: the setup ends with the first test to run", async () => {
+    const { code, out } = await run(dir, ["--url", "http://localhost:5301"], [[/◆  Give your coding agent the map\?/, [ENTER]], [/◆  Set up your coding agents\?/, [ENTER]], [/◆  Apply these changes\?/, [ENTER]]], { probes });
+    assert.equal(code, 0);
+    assert.doesNotMatch(out, /Learn your app now/);
+    assert.match(out, /Next: npx contextmachines test "<what a visitor does>" --url http:\/\/localhost:5301\n/);
   });
 
   it("under --yes isn't said to be nothing", async () => {
@@ -777,5 +774,49 @@ describe("setting up the coding agents", () => {
     const skill = text(".agents/skills/contextmachines/SKILL.md");
     for (const said of [/npx contextmachines test ".+" --url/, /--json/, /Exit codes: `0` PASS, `1` FAIL/, /npx -y contextmachines mcp/, /Never say a flow works without a PASS from a measured check/]) assert.match(skill, said);
     assert.ok(skill.split("\n").length < 60, "short");
+  });
+});
+
+describe("the guided run's coding-agent step", () => {
+  const ticked = (cwd: string, signedIn: { claude?: boolean; codex?: boolean } = {}) => agentOfferFor(cwd, "http://localhost:3000", "claude-code", signedIn).options.filter((o) => o.ticked).map((o) => o.value);
+  it("ticks only the agents found here, and Claude Code when none is", () => {
+    assert.deepEqual(agentsFound(dir), ["Claude Code"], "none found");
+    assert.deepEqual(ticked(dir), ["mcp:.mcp.json", "skill", "skill-link", "map:AGENTS.md"]);
+    mkdirSync(join(dir, ".cursor"));
+    assert.deepEqual(agentsFound(dir), ["Cursor"], "Cursor alone: Claude Code isn't ticked");
+    assert.deepEqual(ticked(dir), ["mcp:.cursor/mcp.json", "skill", "map:AGENTS.md"]);
+    assert.deepEqual(agentsFound(dir, { claude: true, codex: true }), ["Claude Code", "Cursor", "Codex"], "signed in counts as found");
+    mkdirSync(join(dir, ".codex"));
+    write("CLAUDE.md", "# notes\n");
+    assert.deepEqual(agentsFound(dir), ["Claude Code", "Cursor", "Codex"], "CLAUDE.md, .cursor and .codex");
+    assert.deepEqual(ticked(dir), ["mcp:.mcp.json", "mcp:.cursor/mcp.json", "mcp:.codex/config.toml", "skill", "skill-link", "map:CLAUDE.md"]);
+  });
+  it("every MCP entry, the skill and the map line in one list; each MCP entry names its agent", () => {
+    const { options, found } = agentOfferFor(dir, "http://localhost:3000", "claude-code", { codex: true });
+    assert.deepEqual(found, ["Codex"]);
+    assert.deepEqual(options.map((o) => [o.value, o.ticked, o.agent ?? ""]), [
+      ["mcp:.mcp.json", false, "Claude Code"],
+      ["mcp:.cursor/mcp.json", false, "Cursor"],
+      ["mcp:.codex/config.toml", true, "Codex"],
+      ["skill", true, ""],
+      ["skill-link", false, ""],
+      ["map:AGENTS.md", true, ""],
+    ]);
+  });
+  it("its changes are init's: the picked entries, the config with the address and AI, and the .gitignore lines", () => {
+    mkdirSync(join(dir, ".git"));
+    const plan = agentOfferFor(dir, "http://localhost:3000", "claude-code").plan(["mcp:.mcp.json", "map:AGENTS.md"]);
+    assert.deepEqual(plan.changes.map((ch) => ch.path), [CONFIG_FILE, "AGENTS.md", ".mcp.json", ".gitignore"]);
+    assert.deepEqual(tree(dir), {}, "nothing written before apply");
+    assert.deepEqual(plan.apply(), { applied: 4 });
+    assert.deepEqual(readProjectConfig(dir), { url: "http://localhost:3000", ai: "claude-code" });
+    assert.match(text(".gitignore"), /contextmachines\/\.session\.json/);
+    assert.deepEqual(agentOfferFor(dir, "http://localhost:3000", "claude-code").options.map((o) => o.value), ["mcp:.cursor/mcp.json", "mcp:.codex/config.toml", "skill", "skill-link"], "what's done isn't offered again");
+  });
+  it("the address answering in this folder is offered first; nothing when none is", async () => {
+    write("package.json", JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: "1" } }));
+    const probes: Probes = { ...NOTHING, reachable: async () => false, listeners: async () => [{ port: 5302, cwd: dir }] };
+    assert.equal(await answeringHere(dir, probes), "http://localhost:5302");
+    assert.equal(await answeringHere(dir, { ...NOTHING, reachable: async () => false, servesPage: async () => false }), undefined);
   });
 });

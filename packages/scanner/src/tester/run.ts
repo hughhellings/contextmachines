@@ -6,7 +6,7 @@
  * AI is asked for that step only and the step says it was healed.
  */
 import type { GoalCard } from "./goalspec-types.ts";
-import { cardByCode } from "./goalspec.ts";
+import { cardByCode, effectFloor } from "./goalspec.ts";
 import { showPlanFirst } from "./view.ts";
 import { editedPlanProblem, personSaveMark } from "./viewedit.ts";
 import { capCard, capVerdict, LOOSENED_LABEL, notChecked } from "./viewguard.ts";
@@ -16,11 +16,12 @@ import { join } from "node:path";
 import type { Browser, Frame, Locator, Page, Response } from "playwright";
 import { accessRefusal, type AccessRefusal, type OwnerAccess } from "./access.ts";
 import { actingActions, ANCHOR_ARG, anchorFacts, bareValueClaim, cardChecksPage, GRAMMAR_WORDS, cardMeasured, hasValue, cardNotHeld, OutcomeWatch, translatedOnly, type CardGate } from "./outcome.ts";
-import { act, declinesDialog, guardSite, labelOf, localDialogAnswer, locateLive, locateSaved, onSite, refusedName, reopensConsent, acceptsConsent, refusedOnOwnAccount, refusedPlace, refusedSignedOut, removeAllowed, removingOnly, goalRemoves, goalRemoveAllows, goalRemoveConfirm, type GoalRemove, RULES, siteOf, type ActContext, type ErrorKind, type Outcome, hoverWords, primeLocalHost } from "./act.ts";
-import { A_CHALLENGE, botWall, CHALLENGE_REFUSED, wallReason, WallWatch } from "./botwall.ts";
+import { act, declinesDialog, guardSite, labelOf, localDialogAnswer, locate, locateLive, locateSaved, onSite, refusedName, reopensConsent, acceptsConsent, refusedOnOwnAccount, refusedPlace, refusedSignedOut, removeAllowed, removingOnly, goalRemoves, goalRemoveAllows, goalRemoveConfirm, type GoalRemove, RULES, siteOf, type ActContext, type ErrorKind, type Outcome, hoverWords, primeLocalHost } from "./act.ts";
+import { A_CHALLENGE, blockPageName, blockPageWords, botWall, CHALLENGE_REFUSED, goalAboutNoAccess, startBlock, wallReason, WallWatch } from "./botwall.ts";
 import type { SavedStep, SavedTest } from "./cache.ts";
 import { draftOf, type DraftPlanStep } from "./draft.ts";
 import { checkFrom, PLAN_RULES, withoutSecrets } from "./cache.ts";
+import { answerAbout, ANSWER_FRAMES, answerGate, echoesQuestion, howtoAnswer, mendGuessedChecks, PERIOD_ADJ, pressPeriod, questionOf, questionPlanProblem, routeOf, savedAnswerOf, saysNothingOfSite, trimQuestionCard } from "./answer.ts";
 import { onConsentHost, rejectConsent, rejectsConsent, wallShows } from "./consent.ts";
 import { aimAtNamedControl, asksOffered, dropdownCheckProblem, offeringDropdown, onlyDropdownOffers, lacksWords, mayHoldWords, namedDropdowns, namedOffers, namedOptionsLack, optionChoiceProblem, otherDropdownProblem, ownerIs, stepDropdown, stepValueCheck } from "./dropdown.ts";
 import { consentBlockedReason, consentStoodInWay, expiredPage, goalAboutRefusal, pressRouteKey, REFUSED_STATUS, refusedRouteProblem, refusedWords, samePressRefused, watchRefusals } from "./declined.ts";
@@ -29,10 +30,10 @@ import { bridgeAsk, bridgeReason, itemsBridgeEligible } from "./itemsbridge.ts";
 import { itemsHold } from "./items.ts";
 import { alertLine, CHECK_WAIT_MS, dropdownsOn, checkMayScroll, codePageOn, deviceCheckOn, expected, itemsArgOf, onlyOnControls, ownAlerts, SEVERAL_DROPDOWNS, verify, type Verified, type VerifyOpts } from "./check.ts";
 import { blocksWith, contextsWith, freshAgain, freshDoneBlock } from "./fresh.ts";
-import { changeOf, observe, optionsListedUnder, ownerAddress, PLAN_SNAPSHOT_CHARS, SNAPSHOT_CHARS, type Snapshot, type SnapTarget } from "./observe.ts";
+import { ANSWER_VIEW_CHARS, changeOf, observe, optionsListedUnder, ownerAddress, PLAN_SNAPSHOT_CHARS, SNAPSHOT_CHARS, type Snapshot, type SnapTarget } from "./observe.ts";
 import { A11yLog } from "./a11y.ts";
 import { FrictionLog, closesPopup, interactionsOf, openDialog, pageErrors, unnamedControl } from "./friction.ts";
-import { launch, placeOptions, record, SIZE, sizeOptions, type Place, type Recording, type StorageState } from "./record.ts";
+import { actionPhotos, launch, placeOptions, record, SIZE, sizeOptions, type Place, type Recording, type StorageState } from "./record.ts";
 import { deepText, seeShadowRoots } from "./shadow.ts";
 import { viewportOf, type Viewport } from "./viewport.ts";
 import { liveOnSight } from "./paygate.ts";
@@ -47,26 +48,27 @@ import { maskOptions, SecretFields, SECURE_FIELDS } from "./maskshot.ts";
 import { SIGN_IN_OWN_VIDEO, SIGN_IN_SAVED, signedInCard, TYPING_CARD, VIDEO_CARD, VIDEO_DOTS, VIDEO_STILL_SHOWS } from "./cover.ts";
 import { failedLine, networkWatch, pageSignature, POLL_MS, SETTLED_AGAIN_MS, SETTLED_WAIT_MS, VERDICT_WORDS, waitForChange, waitWords, WAIT_MAX_MS } from "./waitfor.ts";
 import { asideProblem, createsRecord, fillRecordOf, forAnotherPurpose, formFields, formKey, joinRecords, namedIn, newNudge, nudge, pressCandidate, sendsOn, shownFields, type FillRecord, type FormScan } from "./fill.ts";
-import { goalPressWords, namesOtherPress, padEntered, padEnteredNote, padOnPage, pressKindAsked, saysNotDone, stepPressWords } from "./intent.ts";
+import { goalPressWords, namesOtherPress, padEntered, padEnteredNote, padOnPage, pressKindAsked, saysNotDone, stepPressWords, withoutAskedItem } from "./intent.ts";
 import { controlMoreNeeds, controlOnlyDownload, downloadControlOf, goalAsksForFile, nameHoldsControl, namesControl, namesLabel, scrollsToLook, shownAlready, widgetNavPress } from "./intent.ts";
 import { boundedUniversal, forcedUniversal, looseQuantClause, quantClause, universalMeasures } from "./quantify.ts";
 import { holdsStems, rankingStems, rankingWords, wholeListClaim } from "./wholelist.ts";
 import { labelActs, labelNotes, strictestNeeds } from "./steplabel.ts";
 import { AUTOSAVED_LABEL, COMMIT_CONTROL, fieldLeftOnPage, gives, goalAsks, goalJudgeClaim, measuredNothing, nothingWorked, unmeasuredGoalClaim, intentNeeds, intentShortfall, looksOnly, namesDone, newConfirmations, PICK_COMMIT, pickedOnly, saveControlOnPage, savePress, sendName, shortfallProblem, withoutChoices, withoutSignIn, type AutosaveSeen, type IntentNeeds, codeTypedInBoxes, savesRecord, changeConfirmations, shownWords, typedLeft, commitsEach, uncommittedIn, withShownSaves, sameFormSubmits, anyItemGoal, anotherItemProblem, particularFiles, triedOf, saysToOrder, CHECK_WORDS, doingUncovered, goalDoings, clauseDone, saysToDo } from "./intent.ts";
 import type { AppLogEntry, ProtectionFinding } from "../../../../cli/app/contracts.ts";
-import { ACTION_TYPES, LONG_PRESS_MAX_MS, LONG_PRESS_MS, MODIFIERS, modifiersFrom, CouldNotRun, NOT_SIGNING_IN, POINTER_VERBS, WIDGET_VERBS, type Action, type CachedAction, type Check, type ImageInput, type JudgeInput, type PlannedStep, type StartPage, type StepResult, type SubAction, type Target, type TesterBrain, type TestEvent, type TestResult, type TestVerdict } from "./types.ts";
+import { ACTION_TYPES, LONG_PRESS_MAX_MS, LONG_PRESS_MS, MODIFIERS, modifiersFrom, CouldNotRun, NOT_SIGNING_IN, POINTER_VERBS, WIDGET_VERBS, type Action, type Answer, type CachedAction, type Found, type Period, type Check, type ImageInput, type JudgeInput, type PlannedStep, type StartPage, type StepResult, type SubAction, type Target, type TesterBrain, type TestEvent, type TestResult, type TestVerdict } from "./types.ts";
 import { navChecksOffStart, planOffGoal } from "./goalcheck.ts";
 import { afterSignIn } from "./signedin.ts";
 import { measuredPlanChecks } from "./measured.ts";
 import { countSaysClause, nativeOptionShown } from "./count-items.ts";
-import { wholeNameQuery } from "./fold.ts";
+import { foldLower, textHas, wholeNameQuery } from "./fold.ts";
 import { backProblem, LOST_CONFIRM_MS, lostReason, movesOnly, ownPressLost, sameView, seekInsteadOfScroll, viewOf, type ViewPrint } from "./steady.ts";
 import { fenceNotes, notesDigest, notesRecord, tidyNotes } from "./notes.ts";
 import { recallFor } from "./recall.ts";
 import { aimDrift } from "./aim.ts";
 import { recoveryPick, choicesIn, MAX_RECOVERIES, optionProblem, recoveryFor, refusalIn, tryLine, type Choice, type Recovery } from "./recover.ts";
 import { echoOnly, noReloadBlock, notReloadedNote, setOnlyNoReloadBlock, ECHO_NOT_SAVE, NOT_RELOADED } from "./reload-note.ts";
-import { actOf, LIST_ADD, listLinks, listsByButtons, readFields, proofPlan, proveWrite, safeToReopen, readPlain, urlKey, WriteWatch, type ProofAct, type Reading, type WriteProof, keptNow, pageOnlyFacts, pageOnlyProof, notPageOnly, stampFirstAction, watchLoadReads, pageOnlySeen, pageOnlySavedLine, wizardDoneSeen, PAGE_ONLY_SEEN, readSaid, BROWSER_KEPT, VIEW_ONLY_SEEN, sentNothing, viewOnlyGoal, setOnlyGoal, savePressed, saveControlShown, SET_ONLY_SEEN, keptByReload, reloadCounts, baselines, watchSockets, onlyMoved, readBare, lastDoing, waitForLateSave, pageOnlyMayPass, checkedProofPlans, refusedWrite, changesRecord } from "./proof.ts";
+import { actOf, LIST_ADD, listLinks, listsByButtons, readFields, proofPlan, proveWrite, safeToReopen, readPlain, urlKey, WriteWatch, type ProofAct, type Reading, type WriteProof, keptNow, pageOnlyFacts, pageOnlyProof, notPageOnly, stampFirstAction, watchLoadReads, pageOnlySeen, pageOnlySavedLine, wizardDoneSeen, PAGE_ONLY_SEEN, readSaid, BROWSER_KEPT, VIEW_ONLY_SEEN, sentNothing, viewOnlyGoal, setOnlyGoal, savePressed, saveControlShown, SET_ONLY_SEEN, keptByReload, reloadCounts, baselines, watchSockets, onlyMoved, readBare, lastDoing, waitForLateSave, pageOnlyMayPass, checkedProofPlans, refusedWrite, refusedOwnWrite, backgroundRefusal, changesRecord } from "./proof.ts";
+import { foundOf, itemAskOf, readItem, readList, type ListRead } from "./found.ts";
 import { doingPart, judgeLiftBlocked } from "./judgelift.ts";
 import { confirmJudged, HOLDS_THEN_UNSURE, judgedTwice, judgeOnlyUnsure, unsureSaid } from "./judgetwice.ts";
 import { answerDialog, dialogNote, Downloads, downloadsOf, lessTypingSetAfter, measuredHeld, Tabs, typingTaintsCheck } from "./widgets.ts";
@@ -114,6 +116,10 @@ export const DEFAULTS = { maxActions: 25, maxPerStep: 8, minutes: 3, maxSteps: 8
 export const FORM_TURNS = 4;
 /** How many times a step's budget presses that visibly changed the screen may give back (screenTurnBack). */
 export const SCREEN_TURNS = 2;
+/** The most notes a run keeps about what it noticed on a page that decided no verdict. */
+const PAGE_NOTES_MAX = 3;
+/** How many of the lists shown before presses a find that asks for the latest keeps (found.ts latestOf): the newest ones. */
+const LIST_READS_KEPT = 20;
 /** The presses whose turn a change of the screen's look gives back. */
 const SCREEN_PRESSES: ReadonlySet<string> = new Set(["click", "dblclick", "long_press", "click_at"]);
 
@@ -279,6 +285,13 @@ export interface RunOptions {
    */
   localShop?: boolean;
   /**
+   * A guide's run (cli/guide-command.ts). Each action's photo is masked for personal data too
+   * (personal-mask.ts), and a photo that can't be masked isn't kept (no photo, the step weak). A press the
+   * deny list refuses gets its record, so the guide shows the control it stopped before (D3a); the goal's
+   * own deletes and the local-address presses stay refused.
+   */
+  guide?: true;
+  /**
    * Handed the recorded page as soon as it exists, before the site opens (the web view's live screen).
    * `noMedia`: this run keeps no video or photos (a sign-in run), so nothing of its screen may be shown
    * either. A run that may type a stored value keeps both, `covered`: its frames show the cover's card
@@ -358,6 +371,12 @@ export interface RunOptions {
    * planned again. The caller refuses notes that hold a secret (notesProblem) before they get here.
    */
   siteNotes?: string;
+  /**
+   * A guide written again in the same project: its proven guide's route, fenced (knownroute.ts fenceRoute), to the
+   * planner only, after the notes, so the same guide takes the same route. Masked like every other word; it
+   * changes no rule and no check, and nothing is replayed from it.
+   */
+  knownRoute?: string;
   /** The browser's language and time zone (a de-DE or Arabic user, a user in Tokyo). Default: the machine's. */
   place?: Place;
   /**
@@ -402,6 +421,16 @@ export interface RunOutcome {
    * done, the rest with their planned checks and nothing done. Never a pass; never over a plain saved test.
    */
   draft?: Omit<SavedTest, "version" | "savedAt">;
+  /**
+   * A guide's run that stopped before its last press (RunOptions.guide): its steps up to that press, the press saved
+   * as a stop (CachedAction stop), found and shown on replay and never made. Never with `save` or `draft`.
+   */
+  upToStop?: Omit<SavedTest, "version" | "savedAt">;
+  /**
+   * A guide's NOT SURE whose end alone is unconfirmed (TestResult.endUnconfirmed): every step as it was done, so a
+   * replay walks it whole and checks the end page again. Its draft may be there too; whoever saves this decides.
+   */
+  walk?: Omit<SavedTest, "version" | "savedAt">;
 }
 
 /**
@@ -467,6 +496,25 @@ const WANTS_TO = /\b(want(s|ed|ing)?|would like|'d like|looking|planning|hoping|
 const ASKS_TO_FIND = /\b(find|show|search|look (for|up)|locate|see|browse|compare|recommend|point me|help me find|is there|are there|do you have|have you got)\b/i;
 export function onlyFindsWhatTheyWant(goal: string): boolean {
   return WANTS_TO.test(goal) && ASKS_TO_FIND.test(goal);
+}
+
+/** How long reading a link's address before it is pressed may take, in ms. */
+const LINK_READ_MS = 1000;
+
+/** The address a link target goes to: a saved target's own, else read off the element itself; nothing when it can't be read. */
+async function linkAddress(page: Page, target: Target & { ref?: string }): Promise<string | undefined> {
+  const href = target.href ?? (await locate(page, target).then((el) => el.first().evaluate((e) => (e.closest("a[href]") as HTMLAnchorElement | null)?.href ?? "", undefined, { timeout: LINK_READ_MS })).catch(() => ""));
+  return href && URL.canParse(href, page.url()) ? new URL(href, page.url()).href : undefined;
+}
+
+/**
+ * A goal that only looks, as the refused-write rule reads it: one that only looks or checks (viewOnlyGoal), or a
+ * question or a find (`asks`) whose own words (effectFloor) and goal card both say it only looks. Never one whose
+ * save the proof watches for (`proofOn`). Pure.
+ */
+export function lookOnly(goal: string, o: { proofOn: boolean; asks: boolean; card?: GoalCard["effect"] }): boolean {
+  if (o.proofOn) return false;
+  return viewOnlyGoal(goal) || (o.asks && effectFloor(goal) === "look" && (o.card ?? "look") === "look");
 }
 
 /** What the actor is told for a click on a native select whose options the outline lists (optionsListedUnder). */
@@ -547,12 +595,16 @@ export function planProblem(steps: readonly PlannedStep[], goal = "", o: { measu
       return i === steps.length - 1 ? "the last step must have a real check" : `step ${i + 1} has no check, so step ${i + 2} must have one`;
     }
   }
+  // A member question's plan never names the person (questionPlanProblem): its checks are the answer gate's, not a name's.
+  const part = questionOf(goal)?.member ? undefined : partNameCheck(steps, goal);
+  if (part) return `step ${part.i + 1}'s ${PART_NAME} ("${part.part}" of "${part.name}"): anyone else called "${part.part}" would pass it; check the whole name, "${part.name}"`;
   // Judged checks (judge.ts): at most 2, a plain claim about the page, never on a step that types, none with --measured-only.
   const judged = judgedPlanProblem(steps, { ...o, goal, ranks: wholeListGoal(goal) });
   if (judged) return judged;
   const where = addressOnlyCheck(steps, goal, o);
   if (where) return where;
-  const asked = onlyFindsWhatTheyWant(goal) ? undefined : refusedName(asNounBook(goal));
+  // The thing a find asks to be handed is read, never done ("give me the latest post" posts nothing: intent.ts withoutAskedItem).
+  const asked = onlyFindsWhatTheyWant(goal) ? undefined : refusedName(withoutAskedItem(asNounBook(goal)));
   if (asked &&!steps.some((s) => refusedName(`${s.title} ${s.intent}`) || namesRefusedOf(goal, `${s.title} ${s.intent}`))) {
     return `the goal asks for something that may be refused (${asked.replace(/^.*? wasn't pressed: /, "")}): keep that step, as the goal says it; the browser stops it safely and reports it`;
   }
@@ -563,6 +615,64 @@ export function planProblem(steps: readonly PlannedStep[], goal = "", o: { measu
   if (listed) return listed;
   // A choice in a named dropdown checked by naming the value: any dropdown showing it would pass (dropdown.ts).
   return dropdownCheckProblem(steps, goal, o.dropdowns);
+}
+
+/**
+ * A name of two words or more a goal gives: quoted, or capitalised words in a row that don't start a sentence
+ * ("Theo Rivers" in "Check Theo Rivers is listed"). Letters only: "Python 3.12" is a version, not a name.
+ */
+const NAME_RUN = /(?<=[^.!?\s]\s+|[,:;]\s*)\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)+/gu;
+/** Words right before a name that make it a person's ("named", "by", "meet"). */
+const PERSON_BEFORE = /\b(?:named|called|by|listed|meet|author|presenter|member|person)\s+$/i;
+/** Words right after a name that make it a person's ("… is listed", "… works for them", "… is on the team"). */
+const PERSON_AFTER = /^\s+(?:(?:is|are|was|were)\s+(?:still\s+|currently\s+)?(?:listed|named|employed|working|a\s+member|on\s+the\s+(?:team|staff|board))|works?|worked)\b/i;
+/** A step's words that press or open a control by its name ("Click Account Settings"): that name is a label, not a person's. */
+const PRESSES_NAME = (name: string) => new RegExp(`\\b(?:click|press|tap|open|go\\s+to|select|choose)\\b[^.]{0,20}${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i");
+/** The start of partNameCheck's words, for repairPlan. */
+const PART_NAME = "check names only part of a name the goal gives";
+
+/**
+ * The names of two words or more a goal gives of a person, as it writes them: quoted, or capitalised words in a row
+ * (NAME_RUN) with a person's words beside them ("named Theo Rivers", "Theo Rivers is listed"). Never a label of the
+ * site's ("Go to Account Settings", "the Pro Plan costs £29"), which the page may show in part. Pure.
+ */
+export function fullNames(goal: string): string[] {
+  const quoted = goalQuotes(goal).filter((q) => /^\p{L}[\p{L}'-]*(?:\s+\p{L}[\p{L}'-]*)+$/u.test(q.trim()));
+  const runs = [...goal.matchAll(NAME_RUN)].filter((m) => PERSON_BEFORE.test(goal.slice(0, m.index)) || PERSON_AFTER.test(goal.slice(m.index + m[0].length)));
+  return [...new Set([...quoted, ...runs.map((m) => m[0])])];
+}
+
+/** The names a goal gives of a person (fullNames) that no step presses or opens by name: a control's label is no person. Pure. */
+const personNames = (steps: readonly PlannedStep[], goal: string) => fullNames(goal).filter((n) => !steps.some((s) => PRESSES_NAME(n).test(`${s.title} ${s.intent}`)));
+
+/** The name of `names` a check's words are only part of ("Rivers" of "Theo Rivers"), or nothing. Pure. */
+const namePartOf = (names: readonly string[], text: string) => names.find((n) => textHas(n, text) && !textHas(text, n));
+
+/**
+ * The first text check that holds only part of a name the goal gives of a person ("Rivers" or "Theo" for "Theo
+ * Rivers", personNames): anyone else of that name would pass it. The step, the check's words, the whole name.
+ * A check with other words around the name's part ("Welcome, Theo") is not about the name alone. Pure.
+ */
+export function partNameCheck(steps: readonly PlannedStep[], goal: string): { i: number; part: string; name: string } | undefined {
+  const names = personNames(steps, goal);
+  for (const [i, s] of steps.entries()) {
+    for (const c of [s.check, ...(s.also ?? [])]) {
+      if (c.kind !== "text_visible") continue;
+      const name = namePartOf(names, c.text);
+      if (name) return { i, part: c.text, name };
+    }
+  }
+  return undefined;
+}
+
+/** The plan with every text check that holds only part of a name the goal gives (partNameCheck) checking the whole name. Pure. */
+export function wholeNameChecks(steps: readonly PlannedStep[], goal: string): PlannedStep[] {
+  const names = personNames(steps, goal);
+  const whole = (c: Check): Check => {
+    const name = c.kind === "text_visible" ? namePartOf(names, c.text) : undefined;
+    return name && c.kind === "text_visible" ? { ...c, text: name } : c;
+  };
+  return steps.map((s) => ({ ...s, check: whole(s.check), ...(s.also ? { also: s.also.map(whole) } : {}) }));
 }
 
 /** The start of wholeListUnjudged's words, for repairPlan. */
@@ -1074,7 +1184,8 @@ export interface ReachCard {
   /** The card names something to check on the page, not only a reach (cardChecksPage). */
   checksPage?: boolean;
 }
-export type ReachVerdict = { verdict: "not_sure"; why: string; wall?: true } | { verdict: "measured"; reason: string } | { verdict: "reached"; reached: string } | { verdict: "judged" };
+/** `end`: only the end page against the goal fell short, the page itself sound (TestResult.endUnconfirmed). */
+export type ReachVerdict = { verdict: "not_sure"; why: string; wall?: true; end?: true } | { verdict: "measured"; reason: string } | { verdict: "reached"; reached: string } | { verdict: "judged" };
 /**
  * The verdict of a run whose every step passed only on where it ended, from what the end page shows (facts), the goal
  * card, the goal and the goal judge: NOT SURE (or BLOCKED at a sign-in wall, `wall`) when reaching it isn't shown (a
@@ -1082,9 +1193,11 @@ export type ReachVerdict = { verdict: "not_sure"; why: string; wall?: true } | {
  * something nothing measured, a reach asked by its wording alone that the card doesn't name); a measured pass when
  * the card's outcome measured the end page with no judge: what the goal asks to check there, or, for a goal that asks
  * only to be on that page, a reach found by a heading naming it (the same page, the same verdict, as a heading
- * check); the judge's own pass when its "holds" stands; else a reach-only pass, said as such. Pure.
+ * check); the judge's own pass when its "holds" stands; else a reach-only pass, said as such. A NOT SURE marked `end`
+ * is one where nothing but naming the end page fell short (a guide's main heading, a reach's wording): never a page
+ * problem, a wall, a sibling's page, a fact, or a check the goal asks for that nothing measured. Pure.
  */
-export function reachVerdict(f: ReachFacts | undefined, card: ReachCard, goal: string, judge: { holds: boolean }): ReachVerdict {
+export function reachVerdict(f: ReachFacts | undefined, card: ReachCard, goal: string, judge: { holds: boolean }, o: { guide?: boolean } = {}): ReachVerdict {
   if (!f) return { verdict: "not_sure", why: "the page it reached couldn't be read" };
   const cardChecked = Boolean(card.held) && card.has && Boolean(card.checksPage);
   // The goal asks only to be on (or able to reach) that page, and the card found it there by a heading naming it.
@@ -1093,10 +1206,15 @@ export function reachVerdict(f: ReachFacts | undefined, card: ReachCard, goal: s
   if (problem) return { verdict: "not_sure", why: problem };
   if (f.wall) return { verdict: "not_sure", wall: true, why: `the page it reached asks to sign in (it shows ${f.wall.password ? "a password box" : "a sign-in form"}), and the goal doesn't sign in` };
   if (f.contra) return { verdict: "not_sure", why: `the page it reached is named "${clip(f.contra.shown, 60)}", not "${clip(f.contra.asked, 60)}"` };
+  // A guide's end page is that page's own, by its main heading (guideEndUnnamed): never stood on by a judge or a card.
+  const fact = o.guide ? guideFactUnread(goal) : undefined;
+  if (fact) return { verdict: "not_sure", why: fact };
+  const guideEnd = o.guide ? guideEndUnnamed(goal, f.heading) : undefined;
+  if (guideEnd) return { verdict: "not_sure", why: guideEnd, end: true };
   if (judge.holds) return { verdict: "judged" };
   if (!cardChecked && goalAsksToCheck(goal)) return { verdict: "not_sure", why: `the goal asks to check something on the page ("${clip(goal, 100)}"), and no step measured anything on it` };
   const wording = reachWordingProblem(goal, { hasCard: card.has, ...(card.status ? { card: card.status } : {}), measured: Boolean(card.held), byName: Boolean(card.byName), checked: cardChecked, title: f.title, heading: f.heading });
-  if (wording) return { verdict: "not_sure", why: wording };
+  if (wording) return { verdict: "not_sure", why: wording, end: true };
   if (cardChecked || onPage) return { verdict: "measured", reason: cardMeasured(card.held!) };
   const named = card.byName || reachNamed({ title: f.title, heading: [f.heading, ...(f.headings ?? [])].join(" "), pressed: f.pressed, goal });
   return { verdict: "reached", reached: named ? REACHED_NOTHING_NAMED : `${REACHED_NOTHING_NAMED}; ${REACHED_UNNAMED}` };
@@ -1213,6 +1331,24 @@ export async function reachProblemOn(page: Page, o: { start: string; addr: (u: s
   const status = !errorsOk && facts.doc.replace(/#.*$/, "") === page.url().replace(/#.*$/, "") ? facts.status : undefined;
   const endSig = await pageSig(page);
   return reachProblem({ start: o.addr(o.start), end: o.addr(page.url()), text: facts.text, mainLines: errorsOk ? [] : facts.mainLines, ...(status ? { status } : {}), ...(missing ? { missing } : {}), ...(o.startSig ? { startSig: o.startSig } : {}), ...(endSig ? { endSig } : {}), heading: facts.heading, busy: facts.busy, controls: facts.controls, ...(o.bounceNeedsSig ? { bounceNeedsSig: true } : {}), ...(o.wentBack ? { wentBack: true } : {}) });
+}
+
+/** The lowest status that is a server error. */
+const SERVER_ERROR_STATUS = 500;
+
+/**
+ * What says the page now open is an error page, as a visitor reads it: a failed load or a missing page, a server
+ * error status for this very page, or a line of its main text that says the site failed ("Something went wrong").
+ * Nothing on a working page, or for a goal that asks for an error itself (errorAsked).
+ */
+export async function errorPageSays(page: Page, o: { start: string; goal: string }): Promise<string | undefined> {
+  if (errorAsked(o.goal)) return undefined;
+  const missing = errorPageNow(page) ?? (await brokenLanding(page, o.start));
+  if (missing) return missing;
+  const facts = await endPageFacts(page);
+  if (!facts) return undefined;
+  if (facts.doc.replace(/#.*$/, "") === page.url().replace(/#.*$/, "") && facts.status >= SERVER_ERROR_STATUS) return `it answered ${facts.status}`;
+  return errorLine(facts.mainLines, { heading: facts.heading });
 }
 
 /** Two reads of what a page shows (pageSig) are the same page: every run of digits (a clock, a counter) is read as one. Pure. */
@@ -1523,6 +1659,109 @@ export function reachWordingProblem(goal: string, f: { card?: CardGate["status"]
   if (f.hasCard && f.card === "held") return undefined;
   return `the goal asks whether ${clip(places[0]!.place, 80)} can be reached, and ${f.hasCard ? "the page reached doesn't name it (the goal's own outcome isn't found there by name)" : "with no goal card nothing names it on the page reached"}`;
 }
+
+/**
+ * Things read off a page (a price, hours, a date, a number, what something supports), as a guide's end compares words
+ * (lower case, accents and one plural "s" off). A guide's goal that asks for one ends on the fact, never on a page.
+ */
+const FACT_WORDS: ReadonlySet<string> = new Set(
+  `price pricing cost fee charge rate tariff hours opening closing time date day deadline schedule timetable
+  number phone email address location distance size weight height width length capacity dimension rating
+  status availability available stock support supported compatible compatibility requirement count total amount
+  salary age population temperature weather duration speed limit author owner founder ceo answer value`
+    .split(/\s+/)
+    .map((w) => factWord(w)),
+);
+/** A word as FACT_WORDS holds it: lower case, accents off, one plural "s" off. Pure. */
+function factWord(w: string): string {
+  const k = foldLower(w).replace(/['’]s$|['’]$/u, "");
+  return k.length > 3 ? k.replace(/s$/, "") : k;
+}
+/**
+ * A goal that asks a question ("does zephyr …", "what is …", "how long …"; never "how to"), or says to find something
+ * out. A fact word on its own isn't one: "turn on the weekly email report" names a setting, not an email to read.
+ */
+const FACT_ASK = /^\s*(?:does|do|did|is|are|was|were|can|could|will|would|has|have|had|should|what|when|who|whom|whose|where|which|why|whether)\b|^\s*how\s+(?!to\b)|\bfind\s+out\b/i;
+/** Words after a fact word that make it a place's name ("the support page"). */
+const PLACE_AFTER = new Set(["page", "pages", "section", "tab", "settings", "form", "center", "centre", "portal", "menu"]);
+/** Question words a read verb can ask with ("find when …", "find how many …"). */
+const QUESTION_AFTER = new Set(["when", "who", "whom", "whose", "where", "which", "whether", "what", "why", "how", "if"]);
+/** Words that ask to read something ("find the price", "check the opening hours"). */
+const READ_VERBS = new Set(["find", "get", "see", "check", "know", "read", "show", "look", "tell", "learn"]);
+/** Words between a read verb and what it reads: "find the current price", "check your next renewal date". */
+const READ_FILLER = new Set(["the", "a", "an", "your", "my", "its", "their", "our", "this", "that", "up", "current", "latest", "next", "today", "todays"]);
+
+/**
+ * The word a guide's goal asks a fact with ("price", "whether"), or nothing when it only asks for a page. A guide that
+ * asks a fact is never read for a page to end on (goalline.ts guideEndProblem), and is never proven by the page it
+ * reached alone (reachVerdict's `guide`). Pure.
+ */
+export function guideAsksFact(goal: string): string | undefined {
+  const ask = FACT_ASK.exec(goal);
+  if (ask) return ask[0].trim().toLowerCase();
+  const words = foldLower(goal).match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
+  for (let i = 0; i < words.length; i++) {
+    // "find when the sale ends", "find who maintains it", "find how many downloads": a question read off the page.
+    if (READ_VERBS.has(words[i]!) && QUESTION_AFTER.has(words[i + 1] ?? "") && !(words[i + 1] === "how" && words[i + 2] === "to")) return words[i + 1];
+    const w = factWord(words[i]!);
+    if (!FACT_WORDS.has(w)) continue;
+    const next = words[i + 1];
+    // "the support page", "the status tab": a place named after the word, not the fact itself.
+    if (next !== undefined && PLACE_AFTER.has(next)) continue;
+    // "the price of zephyr", "opening hours for the library": the fact of something.
+    if (next === "of" || next === "for" || next === "at") return w;
+    // "zephyr's price": a possessive just before.
+    if (/['’]s$/u.test(words[i - 1] ?? "") || /['’]s$/u.test(words[i - 2] ?? "")) return w;
+    // "find the current price", "check the opening hours": a read verb just before, past small words.
+    let k = i - 1;
+    let gap = 0;
+    while (k >= 0 && gap < 3 && (READ_FILLER.has(words[k]!) || FACT_WORDS.has(factWord(words[k]!)))) (k--, gap++);
+    if (k >= 0 && READ_VERBS.has(words[k]!)) return w;
+  }
+  return undefined;
+}
+
+/** A heading's or a place's words as a guide's end compares them: lower case, small words off, one plural "s" off. */
+const endWords = (s: string): Set<string> => new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !GRAMMAR_WORDS.includes(w)).map((w) => (w.length > 3 ? w.replace(/s$/, "") : w)));
+
+/**
+ * Why a guide's run didn't end on the page its goal asks to end up on (a guide's line, goalline.ts guideLine: "…, and
+ * check you end up on the zephyr page."), or nothing: the page's main heading must name that page and nothing more,
+ * its words the place's words (its "page" aside), no more and no fewer. A heading that holds the name among other
+ * words ('Results for "zephyr"', "Zephyr Pro") may be a list of results or another item's page, so a guide is never
+ * proven there. Only ever lowers: a goal with no such wording gives nothing. Pure.
+ */
+export function guideEndUnnamed(goal: string, heading: string): string | undefined {
+  const shown = endWords(heading);
+  const names = (place: string) => {
+    const want = [...endWords(place)].filter((w) => w !== "page");
+    return want.length > 0 && want.length === shown.size && want.every((w) => shown.has(w));
+  };
+  const place = reachWordings(goal).find((p) => p.onPage && !names(p.place))?.place;
+  if (place === undefined) return undefined;
+  return heading ? `the page's main heading ("${clip(heading, 60)}") doesn't name ${clip(place, 80)} alone` : `the page has no main heading that names ${clip(place, 80)}`;
+}
+
+/**
+ * Why a guide that asks for a fact isn't proven by the page it reached, or nothing: the right item's own page may not
+ * show the price or say whether it supports something, so only the fact read off the page proves such a guide, never
+ * the reach. Only ever lowers. Pure.
+ */
+export function guideFactUnread(goal: string): string | undefined {
+  const fact = guideAsksFact(goal);
+  return fact ? `the goal asks for a fact ("${fact}"), and reaching a page doesn't show it` : undefined;
+}
+
+/**
+ * Whether a guide's goal only looks, so its end page alone falling short can leave it walked (TestResult.endUnconfirmed):
+ * it asks nothing made, changed or kept (goalAsks of its doing part), and its goal card names no action. A goal that
+ * changes something is never walked: its every step may hold by address on a form that never saved. Pure.
+ */
+export function guideOnlyLooks(goal: string, card?: Pick<GoalCard, "actions">): boolean {
+  return !goalAsks(doingPart(goal)).changes && !(card && actingActions(card).filter((a) => !SEARCH_ACTION.test(a)).length);
+}
+/** A card's action that only searches for or looks something up ("search for the rails gem"): it changes nothing kept. */
+const SEARCH_ACTION = /^\s*(?:(?:please|then|first|now|and)\s+)*(?:search|look\s+up|find)\b/i;
 
 /** A goal that is about signing in or reaching a sign-in page itself ("open the login page", "sign in"). */
 const SIGN_IN_GOAL = /\b(sign|log)[ -]?(in|on|up)\b|\blog ?in\b|\bregister\b|\bcreate (?:an )?account\b|\bpassword\b|\bauthenticat\w*/i;
@@ -2089,6 +2328,11 @@ export function repairPlan(steps: readonly PlannedStep[], goal = "", o: Paramete
         plan = claimed;
         mended.push(`step ${n + 1} sends something and had no check: it was given a judged check that the page shows it worked`);
       }
+    } else if (problem.includes(PART_NAME)) {
+      // The planner, asked again, still checks part of a name the goal gives: the whole name, as the goal writes it.
+      const part = partNameCheck(plan, goal);
+      plan = wholeNameChecks(plan, goal);
+      if (part) mended.push(`step ${part.i + 1}'s check of "${part.part}", part of a name the goal gives, checks the whole name "${part.name}" instead`);
     } else if (problem.startsWith(WHOLE_LIST_UNJUDGED)) {
       // The planner, asked again, still checks a comparing or ranking claim only by an item's name: the claim, as the
       // goal says it, is judged on the tester's look step after the plan, every planned check kept.
@@ -2985,6 +3229,13 @@ export function throwIfErrorPage(page: Page, url: string): void {
   if (why) throw new CouldNotRun(didntLoad(new URL(url).host, why));
 }
 
+/** Each page's last answer to open(): the start page's first document, for startBlock's status and headers. */
+const openedAnswers = new WeakMap<Page, Response | null>();
+/** The answer the page's last open() got (null when there was none, undefined when it wasn't opened so). */
+export function openedAnswer(page: Page): Response | null | undefined {
+  return openedAnswers.get(page);
+}
+
 async function open(page: Page, url: string, visitor = false): Promise<Response | null> {
   // A site may save over a socket opened as the page loads (proof.ts pageOnlyProof).
   watchSockets(page);
@@ -2994,6 +3245,7 @@ async function open(page: Page, url: string, visitor = false): Promise<Response 
   let res: Response | null;
   try {
     res = await page.goto(url, { timeout: visitor ? 45_000 : 30_000, waitUntil: "domcontentloaded" });
+    openedAnswers.set(page, res);
     // A bot check often answers 503 (or 403): that is the check, said as such by whoever opened it, not a site that's down.
     if (res && res.status() >= 500 && !(await botWall(page))) throw new Error(`it answered ${res.status()}`);
   } catch (error) {
@@ -3718,11 +3970,29 @@ export async function planChecked(ask: (problem?: string) => Promise<PlannedStep
     }
     if (still) throw new CouldNotRun(`the AI's plan wasn't usable: ${o.mask(still)}`);
   }
+  // A question's plan (answer.ts): no judged check, no check that guesses the answer. Sent back once with why;
+  // one that still guesses is mended with no second ask, since a FACT verdict rests on the answer gate, not on it.
+  const q = questionOf(o.goal);
+  const asksWhy = q && questionPlanProblem(steps, q, o.goal);
+  if (q && asksWhy) {
+    o.onAgain?.("Adjusting the plan: a question's check guessed the answer");
+    const again = await asked(o.mask(`Your plan can't be used: ${asksWhy}. Plan again, keeping to that rule. Your last plan was: ${lastPlan(steps)}`));
+    asks++;
+    if (!planProblem(again, o.goal, rules)) steps = again;
+    const mended = mendGuessedChecks(steps, q, o.goal);
+    if (mended.mended.length) o.onAgain?.(`Kept the plan, mended: ${mended.mended.join("; ")}`);
+    steps = mended.steps;
+  }
   steps = placeValueChecks(steps, o.goal);
   // The app's planner (heldAgain: false) shows those on the cards instead (lintPlan), with no second ask,
   // and its cards stay as planned (each card's own check, as the person sees and edits it).
   // One plan shape (foldLooks), after every ask and mend: a last step that only looks is folded into the step before.
-  const shaped = (plan: PlannedStep[]) => (o.heldAgain === false ? plan : foldLooks(plan, o.goal, lenientKept || lenientUsed ? { ...rules, judgedWhereMeasurable: true as const } : rules).steps);
+  // A question's plan asked again later keeps the question's rules: a check that guesses the answer is mended again.
+  const shaped = (plan: PlannedStep[]) => {
+    const kept = q ? mendGuessedChecks(plan, q, o.goal) : { steps: plan, mended: [] };
+    if (kept.mended.length) o.onAgain?.(`Kept the plan, mended: ${kept.mended.join("; ")}`);
+    return o.heldAgain === false ? kept.steps : foldLooks(kept.steps, o.goal, lenientKept || lenientUsed ? { ...rules, judgedWhereMeasurable: true as const } : rules).steps;
+  };
   if (o.heldAgain === false || asks >= 3) return shaped(steps);
   const held = await heldAtStart(page, steps, o.vars);
   const guesses = checkGuesses(steps, o.goal, o.known);
@@ -4079,6 +4349,8 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   await primeLocalHost(o.url).catch(() => false);
   // A visitor's saved test replays as a visitor.
   if (o.saved?.visitor && !o.visitor) o = { ...o, visitor: true };
+  // A guide stops before its last irreversible press (D3): no local-address buy or order either.
+  if (o.guide && o.localShop) o = { ...o, localShop: false };
   // A saved test replays at its own screen size (viewport.ts), unless this run was given one.
   if (o.saved?.viewport && !o.viewport) o = { ...o, viewport: viewportOf(o.saved.viewport) };
   // A saved test recorded under older rules whose steps can't do what they say (or whose save is checked
@@ -4088,7 +4360,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   // Assert steps and own checks: a plan from the goal knows nothing of them, so it would drop them).
   // The person's notes, as the saved test's identity keeps them: a digest of their masked words (notes.ts).
   const notesId = notesDigest(o.siteNotes ? (o.masker ?? masker(o.vars ?? {}))(tidyNotes(o.siteNotes)) : undefined);
-  const re = o.saved ? replanOf(o.saved, { ...(o.ownChecks ? { ownChecks: o.ownChecks } : {}), ...(o.ownedCards ? { owned: true } : {}), ai: Boolean(o.brain), ...(o.noHeal ? { noHeal: true } : {}), notes: notesId }) : undefined;
+  // A saved test that stops before a guide's last press (holdsStop) is never healed and never planned again, in any
+  // run: an AI finding "the control that has gone", or a plan from the goal, could press what the stop keeps unpressed.
+  const stopHeld = holdsStop(o.saved);
+  const re = o.saved ? replanOf(o.saved, { ...(o.ownChecks ? { ownChecks: o.ownChecks } : {}), ...(o.ownedCards ? { owned: true } : {}), ai: Boolean(o.brain) && !stopHeld, ...(o.noHeal ? { noHeal: true } : {}), notes: notesId }) : undefined;
   const stale = re?.stale;
   if (o.saved && re?.why) {
     const { saved: _stale, ownChecks: _own, ownedCards: _cards, ...fresh } = o;
@@ -4155,7 +4430,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   const guard = o.signInGuard ?? newSignInGuard();
   /** The person's notes as every ask sees them: masked now, every value known (notes.ts). */
   const notes = o.siteNotes && tidyNotes(o.siteNotes) ? mask(tidyNotes(o.siteNotes)) : undefined;
-  const planNotes = notes ? fenceNotes(notes, "plan") : undefined;
+  const planNotes = [notes ? fenceNotes(notes, "plan") : "", o.knownRoute ? mask(o.knownRoute) : ""].filter(Boolean).join("\n\n") || undefined;
   /** Recovery tries after a refusal the site explained, the whole run's (recover.ts). */
   const recoveries: NonNullable<TestResult["recoveries"]> = [];
   /** The choice controls (selects, radio groups) the run's looks showed, by label, as last seen: the form may be a page or a step back when the site refuses it (recover.ts). */
@@ -4194,12 +4469,27 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   /** The names of the controls on the page each click was made on (the press's siblings), in order. */
   const pressSiblings: string[][] = [];
   /** The goal card's outcomes, read on the start page and before each action (outcome.ts), and its final check. */
-  const outcomeWatch = o.goalCard ? new OutcomeWatch(o.goalCard) : undefined;
+  /** How the goal reads as a question (answer.ts): a FACT is answered from the end page, a HOW-TO by its route. */
+  const question = questionOf(o.goal);
+  /** A goal that asks to be given, shown or found one thing (found.ts): the item it ends on is read by code. */
+  const itemAsk = question ? undefined : itemAskOf(o.goal);
+  /** The lists shown right before each press, for a find that asks for the latest: the one it was opened from proves it. */
+  const listReads: ListRead[] = [];
+  /** What a find ended on, proven on the end page (found.ts): on the result only when the verdict is still PASS. */
+  let found: Found | undefined;
+  /** A FACT question's card keeps no outcome that invents a value: its "not held" would read like an answer. */
+  const trimmed = question?.kind === "fact" && o.goalCard ? trimQuestionCard(o.goalCard, o.goal) : undefined;
+  const outcomeWatch = o.goalCard ? new OutcomeWatch(trimmed?.card ?? o.goalCard, { guide: o.guide }) : undefined;
   let cardGate: CardGate | undefined;
   /** The card's held outcome stands in for a judge's look at the goal's claim (measured, and nothing says otherwise). */
   let cardStandsIn = false;
   /** The run passed only on reaching a page (reachOnly), and how its goal reads: kept for the result's kind. */
   let reached: string | undefined;
+  /**
+   * A guide's last step said NOT SURE only by the check of the end page against the goal (TestResult.endUnconfirmed):
+   * that step as it was said, and why. It stands only while that same step is still the last, nothing lowered after it.
+   */
+  let endLowered: { step: StepResult; why: string } | undefined;
   const addressOf = (u: string) => mask(withoutSecrets(u));
   let rec: Recording | undefined;
   /** The first look's session at its end, carried into the recorded run (a rotated token). */
@@ -4222,6 +4512,8 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   const spanAt = new Map<number, { from: number; to: number }>();
   const autosavedAt = new Map<number, { from: number; to: number; /** Passed for now on the AI judge's doubt, not a save by itself: its reason. */ unsure?: string }>();
   const kept: SavedStep[] = [];
+  /** A guide's run: the press it stopped before (act.ts Outcome stop), by the step it was met in. */
+  let stopPress: { n: number; press: Extract<CachedAction, { type: "click" }> } | undefined;
   /** The plan as the run used it (its checks measured and aimed): what a draft keeps for the steps that didn't pass. */
   let planUsed: DraftPlanStep[] = [];
   /** The person edited the plan at the Keep/Edit moment (beforeFirstAction): its checks are theirs. */
@@ -4237,6 +4529,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   let actions = 0;
   let stopped: string | undefined;
   let replay = false;
+  /** A question's answer, proven on the end page (answer.ts): on the result only when the verdict is still PASS. */
+  let proven: { answer: Answer; period?: Period; fresh: boolean } | undefined;
+  /** Why a question got no answer: the NOT SURE's headline. */
+  let answerMiss: string | undefined;
   /** A draft the tester wrote itself (draft.ts): its pending steps are done as a fresh run's are, under the same rules. */
   const engineDraft = o.saved?.draft === true && o.saved.pendingFrom !== undefined;
   let healedAny = false;
@@ -4282,7 +4578,8 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   let promptsTyped = 0;
   const dialogNotes: string[] = [];
   /** The deletes the goal's own words ask for (goalRemoveAsks), and the ones this run pressed for them, said in its result. */
-  const goalRemove = goalRemoveAsks(o);
+  // A guide stops before its last irreversible press (D3): the goal's own deletes aren't let through.
+  const goalRemove = o.guide ? [] : goalRemoveAsks(o);
   const goalDeletes: string[] = [];
   /** Browser boxes raised after the running step's own action began, with the step they came in (a text check may count an alert's words as shown). */
   const stepBoxes: { step: number; type: string; message: string }[] = [];
@@ -4304,6 +4601,24 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       return { verdict: "blocked", reason: `ACCESS_TOKEN_REQUIRED: ${wallReason(check)}. ${o.owner?.kinds.tokens ? "The owner token set for this site didn't let it through: check it is this deployment's" : "This site is yours: set a bypass token for it (a Vercel bypass secret, a Cloudflare Access service token, or a header your firewall lets through) with npx contextmachines accounts site"}` };
     }
     return { verdict: "blocked", reason: wallReason(check) };
+  };
+  /**
+   * The start page was a block page (botwall.ts startBlock): the site refused the test browser. BLOCKED in the
+   * bot_wall group, said plainly: never a sign-in, never a rule to write in the notes. Nothing gets past it.
+   */
+  const metBlockPage = (status: number, at: string, step: number): End => {
+    const host = (() => {
+      try {
+        return new URL(at).host;
+      } catch {
+        return new URL(o.url).host;
+      }
+    })();
+    walled = blockPageName(status);
+    friction.add("bot_check", step, `${host} refused the test browser at its first page (it answered ${status}) and showed only a block page`);
+    if (o.ownedHost) signInCode = "ACCESS_TOKEN_REQUIRED";
+    const words = blockPageWords(host, status, Boolean(o.ownedHost));
+    return { verdict: "blocked", reason: mask(o.ownedHost ? `ACCESS_TOKEN_REQUIRED: ${words}` : words), blockedGroup: "bot_wall" };
   };
   /** The site asked for a login the run doesn't have (basic auth, Vercel's protection): BLOCKED with its code. */
   const metRefusal = (r: AccessRefusal): End => {
@@ -4340,6 +4655,12 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   let routeTold = false;
   /** The goal asks about a refusal itself ("check it says Access denied"): a refused page is what it means to see, never a route to go around. */
   const refusalAsked = expectsRefusal(o.goal) || goalAboutRefusal(o.goal);
+  /**
+   * The start page's block-page rule (botwall.ts startBlock) is off for a goal about a refusal or about being
+   * kept out ("check a viewer can't open the admin page"), and for a run that carries a session or an account:
+   * a refused page there is the app's answer to that account, a result to test, not the site refusing the browser.
+   */
+  const blockRuleOff = refusalAsked || goalAboutNoAccess(o.goal) || Boolean(o.storageState || o.secrets || signedInAs);
   /** The page's language and address as the first step began (check.ts VerifyOpts.since). */
   let stepsBegan: { lang: string; url: string } | undefined;
   /** The page's outline as the first step began, kept only when the last step checks a field (8b's second opinion). */
@@ -4410,7 +4731,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       /** The plan, made while the first look's page is still open (its checks are measured there). */
       let planned: PlannedStep[] | undefined;
       /** A bot check that stayed in front of the start page: nothing is planned (no AI is asked), and the test is BLOCKED. */
-      let wallAtLook: { check: string; shot?: string; ms: number } | undefined;
+      let wallAtLook: { check: string; shot?: string; ms: number; block?: { status: number; at: string } } | undefined;
       /** The site asked for a login the run doesn't have before it showed. */
       let refusedAtLook: AccessRefusal | undefined;
       /** What stood at the first look, named. */
@@ -4431,7 +4752,11 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         refusedAtLook = await refusedAccess(page, first, o.owner);
         // What stands is named. Nobody is asked to get past it: the run ends BLOCKED.
         if (refusedAtLook) await named(page, 1, 0, first);
-        const wall = refusedAtLook ? undefined : await standsNow(page);
+        const standing = refusedAtLook ? undefined : await standsNow(page);
+        // A block page at the start (a short 403 that says it blocks bots, and nothing of a site): the site refused
+        // the test browser. Not for a goal about a refusal or being kept out, nor a run with a session or an account.
+        const block = refusedAtLook || standing || blockRuleOff ? undefined : await startBlock(page, openedAnswer(page));
+        const wall = standing ?? (block ? blockPageName(block) : undefined);
         if (wall) lookFindings = await named(page, 1, 0, first);
         if (refusedAtLook) {
           // Nothing to plan on: no AI is asked.
@@ -4442,7 +4767,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
             mkdirSync(o.dir, { recursive: true });
             shot = await page.screenshot({ path: join(o.dir, "step-1.jpg"), type: "jpeg", quality: 70, timeout: 10_000, ...maskOptions(page) }).then(() => "step-1.jpg", () => undefined);
           }
-          wallAtLook = { check: wall, ms: Date.now() - t0, ...(shot ? { shot } : {}) };
+          wallAtLook = { check: wall, ms: Date.now() - t0, ...(shot ? { shot } : {}), ...(block ? { block: { status: block, at: page.url() } } : {}) };
         } else {
           // On a local or test host only: a demo login box's credentials become {email}/{password}, masked before the first look.
           const shownTaken = !o.visitor && !o.secrets && !o.storageState ? await takeShownCredentialsOn(page, o.url, o.goal, vars, mask) : [];
@@ -4485,7 +4810,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         const only: PlannedStep = { title: "Open the site", intent: `Open ${mask(o.url)}`, check: { kind: "none" } };
         emit({ type: "planned", steps: [only], replay: false });
         emit({ type: "step", n: 1 });
-        const step: StepResult = { n: 1, ...only, ...(refusedAtLook ? metRefusal(refusedAtLook) : metCheck(check, 1, lookFindings)), ...(signInCode ? { code: signInCode } : {}), actions: [], ms: wallAtLook?.ms ?? 0, at: 0, ...(wallAtLook?.shot ? { screenshot: wallAtLook.shot } : {}) };
+        const step: StepResult = { n: 1, ...only, ...(refusedAtLook ? metRefusal(refusedAtLook) : wallAtLook?.block ? metBlockPage(wallAtLook.block.status, wallAtLook.block.at, 1) : metCheck(check, 1, lookFindings)), ...(signInCode ? { code: signInCode } : {}), actions: [], ms: wallAtLook?.ms ?? 0, at: 0, ...(wallAtLook?.shot ? { screenshot: wallAtLook.shot } : {}) };
         steps.push(step);
         emit({ type: "stepEnd", step });
         break body;
@@ -4511,7 +4836,20 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     // The cover only where there is something to keep out of the frames: a visitor's run with no stored value gets no script.
     const covers = Boolean(signedInAs || session || typeNames.length || secretNames.length || mask.every().length);
     const coverHosts = [siteOf(new URL(o.url).hostname), ...allowHosts, ...(o.accountHosts ?? [])];
-    rec = await record(o.dir, browser, { ...(session ? { storageState: session } : {}), ...(o.noMedia ? { noMedia: true } : {}), fields: secretFields, ...(o.viewport ? { viewport: o.viewport } : {}), ...(o.place ? { place: o.place } : {}), ...(covers ? { cover: true, coverHosts } : {}) });
+    // A run that starts signed in as an account: the video opens on a card saying so, as the sign-in
+    // itself was never recorded (it ran with no screen). The card is the tab's very first page (record.ts
+    // openingCard), so even a slow machine's first frame is the card, not a blank tab.
+    if (o.signInVideo && signedInAs && existsSync(o.signInVideo)) {
+      try {
+        mkdirSync(o.dir, { recursive: true });
+        copyFileSync(o.signInVideo, join(o.dir, SIGN_IN_VIDEO_FILE));
+        signInVideo = SIGN_IN_VIDEO_FILE;
+      } catch {
+        signInVideo = undefined;
+      }
+    }
+    const openingCard = covers && !o.noMedia && signedInAs ? signedInCard(mask(signedInAs), signInVideo ? SIGN_IN_OWN_VIDEO : SIGN_IN_SAVED) : undefined;
+    rec = await record(o.dir, browser, { ...(openingCard ? { openingCard } : {}), ...(session ? { storageState: session } : {}), ...(o.noMedia ? { noMedia: true } : {}), fields: secretFields, ...(o.viewport ? { viewport: o.viewport } : {}), ...(o.place ? { place: o.place } : {}), ...(covers ? { cover: true, coverHosts } : {}) });
     // The run's tabs. Without a cover, a window the page opens on the site (window.open) is kept
     // and shown, and `page` stands for whichever tab is shown; with one (stored values to hide), every
     // window is followed in the first tab as before, as only the first tab is covered.
@@ -4563,18 +4901,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       if (urls.at(-1)?.url !== at && urls.length < 200) urls.push({ t: recording.at(), url: at });
     });
     if (o.onPage) await o.onPage(page, { noMedia: Boolean(o.noMedia), fields: secretFields, ...(cover ? { covered: true } : {}) });
-    // A run that starts signed in as an account: the video opens on a card saying so, as the sign-in
-    // itself was never recorded (it ran with no screen). The live screen shows its own card then.
-    if (o.signInVideo && signedInAs && existsSync(o.signInVideo)) {
-      try {
-        copyFileSync(o.signInVideo, join(o.dir, SIGN_IN_VIDEO_FILE));
-        signInVideo = SIGN_IN_VIDEO_FILE;
-      } catch {
-        signInVideo = undefined;
-      }
-    }
+    // The signed-in card (drawn when the tab opened, above) is drawn again now everything is set up, so the
+    // live screen shows its own card too, and stays for SIGNED_IN_CARD_MS.
     if (cover && signedInAs) {
-      await page.setContent(signedInCard(mask(signedInAs), signInVideo ? SIGN_IN_OWN_VIDEO : SIGN_IN_SAVED)).catch(() => {});
+      await page.setContent(openingCard ?? signedInCard(mask(signedInAs), signInVideo ? SIGN_IN_OWN_VIDEO : SIGN_IN_SAVED)).catch(() => {});
       await page.waitForTimeout(SIGNED_IN_CARD_MS).catch(() => {});
     }
     // A browser alert, confirm or prompt is answered and noted: a person had to answer it. A confirm
@@ -4605,6 +4935,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     // A fresh context: the first look's cookies (a check's clearance among them) went with it, so a
     // check that cleared by itself there may stand again here, and is given its own short wait.
     watch = new WallWatch(o.wallWaitMs);
+    // Every run watches what its presses send: whether a step wrote is told by the browser (a write, a GET a
+    // press sent, a socket frame, a refused save), not only by the goal's words ("Claim desk 4" says no save).
+    // Watched from before the first page loads: what the page sends by itself as it loads is never a press's.
+    const writes = new WriteWatch(page, sameSite, { loading: true });
     let opened: Response | null = null;
     if (o.visitor) {
       const rejected = await openAsVisitor(page, o.url, consent, watch);
@@ -4653,8 +4987,11 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     // unless it came up since): the first step is BLOCKED with the wall's photo, and nothing more runs.
     // The start page's protections are named, blocking or not (a test key is said as such).
     const startFindings = await named(page, 1, recording.at(), opened);
-    const wallAtOpen = refusedAtOpen ? "" : await standsNow(page);
-    const openEnd: End | undefined = wallAtOpen ? metCheck(wallAtOpen, 1, startFindings) : undefined;
+    const standingAtOpen = refusedAtOpen ? "" : await standsNow(page);
+    // A block page at the start (a replay meets it here): BLOCKED as at the first look, never for a goal about a refusal.
+    const blockAtOpen = refusedAtOpen || standingAtOpen || blockRuleOff ? undefined : await startBlock(page, openedAnswer(page));
+    const wallAtOpen = standingAtOpen || (blockAtOpen ? blockPageName(blockAtOpen) : "");
+    const openEnd: End | undefined = blockAtOpen ? metBlockPage(blockAtOpen, page.url(), 1) : wallAtOpen ? metCheck(wallAtOpen, 1, startFindings) : undefined;
     if (wallAtOpen || refusedAtOpen) {
       for (const [i, planned] of plan.entries()) {
         const n = i + 1;
@@ -4723,6 +5060,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       ...(pay ? { pay } : {}),
       ...(o.saved && new URL(o.saved.url).origin !== new URL(o.url).origin ? { savedOrigin: new URL(o.saved.url).origin } : {}),
       ...(keepTabs ? { tabs } : {}),
+      // Each action's record for a guide (act.ts takeRecord), its photo beside the step photos: "action-<step>-<k>.jpg".
+      ...(o.noMedia ? {} : { photos: actionPhotos(o.dir, (file) => (o.guide ? recording.personalShot(file, {}) : recording.shot(file)), () => current) }),
+      // A guide's run: a refused press keeps its record (D3a).
+      ...(o.guide ? { stopShown: true } : {}),
     };
     localShopPressed = () => ctx.localShop?.used;
     /** The last look: what is new since is shown first in the next. */
@@ -4797,13 +5138,11 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     };
     let proofSeq = 0;
     let lastActionAt = Date.now();
-    // Every run watches what its presses send: whether a step wrote is told by the browser (a write, a GET a
-    // press sent, a socket frame, a refused save), not only by the goal's words ("Claim desk 4" says no save).
-    const writes: WriteWatch | undefined = new WriteWatch(page, sameSite);
+    writes.loaded();
     /** What the browser kept right before the run's first action (proof.ts keptNow): a page that keeps nothing is told by it. */
     let keptAtStart: string | undefined;
     // A save sent from another tab (a window the page opened) is a write of this run too.
-    if (writes && keepTabs) tabs.each((p) => writes.add(p));
+    if (keepTabs) tabs.each((p) => writes.add(p));
 
     /**
      * A masked picture of the screen for the AI (section 5.1), or nothing: only when the outline lists
@@ -4984,7 +5323,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         subs.push(sub);
         emit({ type: "action", n, action: sub });
       };
-      const stoppedBefore = (label: string, cached?: true) => note({ label: `Stopped before ${lowerFirst(label)}`, at: recording.at(), blocked: true, ...(cached ? { cached } : {}) });
+      const stoppedBefore = (label: string, cached?: true, record?: SubAction["record"]) => note({ label: `Stopped before ${lowerFirst(label)}`, at: recording.at(), blocked: true, ...(cached ? { cached } : {}), ...(record ? { record } : {}) });
       /** Time spent waiting on the page in this step, not on the AI. */
       let waitedMs = 0;
       /** The first action that didn't work the first time, in a person's words. */
@@ -5048,7 +5387,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
        * press. Never a pass: it only lets the step wait for its own fresh-load proof.
        */
       const autosaveSeen = async (): Promise<AutosaveSeen | undefined> => {
-        if (!writes || !wants.submit) return undefined;
+        if (!wants.submit) return undefined;
         const mine = proofActs.filter((a) => a.seq >= seqFrom);
         const lastTyped = [...mine].reverse().find((a) => (a.type === "fill" || a.type === "type") && !/^(combobox|searchbox)$/i.test(a.role ?? ""));
         if (!lastTyped) return undefined;
@@ -5304,7 +5643,12 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
           if (navCtx !== ctx) await navCtx?.close().catch(() => {});
           await ctx?.close().catch(() => {});
         }
-        writes?.begin(proofAt);
+        // A press on a link: an address change to the link's own address with no page load is its new view (WriteWatch.views).
+        writes.begin(proofAt, action.type === "click" && pressTarget?.role === "link" ? await linkAddress(page, pressTarget as Target & { ref?: string }) : undefined);
+        if (itemAsk?.latest) {
+          if (listReads.length >= LIST_READS_KEPT) listReads.shift();
+          listReads.push(await readList(page));
+        }
         // A stored value (an account's, a --var, a code) typed in a run that keeps a video: every text box
         // is masked as dots, seen painted in every frame, before the first key, and the box it goes into
         // stays dots. Where that can't be seen (a frame that can't be read, a box the mask doesn't reach),
@@ -5338,7 +5682,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
           if (names.length) pressSiblings.push(names);
         }
         let outcome = await act(ctx, action, target, to).finally(async () => {
-          writes?.end();
+          writes.end();
           lastActionAt = Date.now();
           // The field just typed into is kept by the element itself, whatever found it, and stays dots.
           if (typing) await cover?.markTyped();
@@ -5361,7 +5705,11 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         if (told.length && "done" in outcome) outcome = { ...outcome, note: [outcome.note, ...told].filter(Boolean).join("; ") };
         else if (told.length && "error" in outcome) outcome = { ...outcome, error: `${outcome.error}; ${told.join("; ")}` };
         const liveAfter = "done" in outcome ? await liveNow() : undefined;
-        if (liveAfter) return { blocked: liveAfter, label: outcome.label };
+        if (liveAfter) {
+          // BLOCKED, so the action's record (and its photo) is never kept.
+          if ("done" in outcome && outcome.record?.shot) ctx.photos?.drop(outcome.record.shot);
+          return { blocked: liveAfter, label: outcome.label };
+        }
         // A "send code" press: a code or link is read only from messages after it.
         if ((ctx.codeSends?.count.n ?? 0) > sendsBefore) lastCodeSend = t;
         // Only what the page took to answer (act measures it: what the action started, a page it went
@@ -5465,7 +5813,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       /** The verify options for this step's own checks: what a dropdown offers, read as its words allow. */
       const here = (): VerifyOpts => {
         const offers = stepOffers();
-        return offers ? { offers } : {};
+        return { goal: o.goal, ...(offers ? { offers } : {}) };
       };
       const check = withVars(base.check, lookup);
       const heldBefore = planned.check.kind !== "none" && planned.check.kind !== "judged" && (await verify(page, check, 0, here())).ok;
@@ -5545,16 +5893,27 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         const cover = ctx.aboutCookies ? undefined : consentStoodInWay(subs);
         return cover ? { verdict: "blocked", blockedGroup: "safety_gate", reason: mask(consentBlockedReason(v.expected, cover)), evidence: { expected: mask(v.expected), found: mask(v.found) } } : undefined;
       };
+      // A FACT question's check that shows nothing about the site (saysNothingOfSite: "year" for a yearly price, or one
+      // the tester wrote in place of the plan's): its miss is NOT SURE, never FAIL; the answer is read from the page or
+      // there is none. One that ends on an error page is the site's FAIL, said when the run ends.
+      const questionEchoEnd = (v: Verified): End | undefined => {
+        const missed = question ? [check, ...alsoChecks].find((c) => expected(c) === v.expected && saysNothingOfSite(c, question)) : undefined;
+        if (!missed) return undefined;
+        const why = echoesQuestion(missed, question!) ? "only says the question's own words back" : "was written by the tester in place of the plan's";
+        return { verdict: "not_sure", reason: mask(`its check (${v.expected}) ${why}, so its miss shows nothing about the site, and no answer was read`), evidence: { expected: mask(v.expected), found: mask(v.found) } };
+      };
       const failedEnd = (v: Verified, why?: string): End => {
         if (v.unsure) {
           // A field gone after a language switch, on a step whose asked press was never done: that is why, said as such, and no second opinion.
           const undone = v.vanished ? kindUndoneEnd(v, why) : undefined;
           if (undone) return undone;
+          // The goal's own words a letter off the page's: a likely typo, said as such.
+          if (v.near) return { verdict: "not_sure", reason: mask(v.found), evidence: { expected: mask(v.expected), found: mask(v.found) } };
           const e: End = { verdict: "not_sure", reason: mask(`its check couldn't be measured honestly: ${v.found}`) };
           if (v.vanished) vanishedEnds.add(e);
           return e;
         }
-        return kindUndoneEnd(v, why) ?? consentEnd(v) ?? ({ verdict: "failed", reason: mask(`the check didn't hold: expected ${v.expected}, but it doesn't${why ? ` (${sawWhy(why)})` : ""}`), evidence: { expected: mask(v.expected), found: mask(v.found), ...(why ? { why: mask(sawWhy(why)) } : {}) } });
+        return kindUndoneEnd(v, why) ?? consentEnd(v) ?? questionEchoEnd(v) ?? ({ verdict: "failed", reason: mask(`the check didn't hold: expected ${v.expected}, but it doesn't${why ? ` (${sawWhy(why)})` : ""}`), evidence: { expected: mask(v.expected), found: mask(v.found), ...(why ? { why: mask(sawWhy(why)) } : {}) } });
       };
       /**
        * A step that did nothing but wait, whose check already held before it, measured nothing it did:
@@ -5713,7 +6072,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
        */
       const alsoVerify = async (c: Check): Promise<Verified> => {
         const offers = stepOffers();
-        const v = await verify(page, c, o.checkWaitMs ?? (o.visitor ? VISITOR_CHECK_WAIT_MS : undefined), { typed: typedHere(), ...(offers ? { offers } : {}) });
+        const v = await verify(page, c, o.checkWaitMs ?? (o.visitor ? VISITOR_CHECK_WAIT_MS : undefined), { typed: typedHere(), goal: o.goal, ...(offers ? { offers } : {}) });
         if (!v.ok && !(offers && v.unsure && v.found === SEVERAL_DROPDOWNS)) return v;
         const off = await namedDropdownOffers(page, c, `${planned.title}. ${planned.intent}`, o.goal, [...dropdownNames]);
         if (!off) return v;
@@ -5828,7 +6187,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         emit({ type: "working", n, words: mask(`Checking ${expected(check)}`), at: recording.at() });
         const t = Date.now();
         const offers = stepOffers();
-        const v = await verify(page, check, o.checkWaitMs ?? (o.visitor ? VISITOR_CHECK_WAIT_MS : undefined), { boxes: stepBoxes.filter((b) => b.step === n), typed: typedHere(), scroll: checkMayScroll(`${planned.title}. ${planned.intent}`), ...(offers ? { offers } : {}), ...(stepsBegan ? { since: stepsBegan } : {}) });
+        const v = await verify(page, check, o.checkWaitMs ?? (o.visitor ? VISITOR_CHECK_WAIT_MS : undefined), { boxes: stepBoxes.filter((b) => b.step === n), typed: typedHere(), scroll: checkMayScroll(`${planned.title}. ${planned.intent}`), goal: o.goal, ...(offers ? { offers } : {}), ...(stepsBegan ? { since: stepsBegan } : {}) });
         // A check that held after a wait waited on the page; one that never held waited on its own timeout.
         if (v.ok) waitedMs += Date.now() - t;
         // An option shown that the words say a named dropdown offers: it must be that dropdown's own (another
@@ -5999,7 +6358,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       let unfinished: string | undefined;
       /** A saved element that has gone, or a saved action that no longer worked, in a person's words. */
       let missing: string | undefined;
-      const heal = !o.noHeal && Boolean(o.brain);
+      const heal = !o.noHeal && Boolean(o.brain) && !stopHeld;
       if (planned.actions) {
         for (const [k, saved] of planned.actions.entries()) {
           if (o.signal?.aborted) {
@@ -6027,6 +6386,11 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
               // Gone because the session is: not healed (that would ask the AI to sign in), said as expired.
               sessionExpired = true;
               end = { verdict: "not_sure", reason: mask(`the saved session has expired: the site sent the test to sign in (${shortAddress(page.url())})`) };
+              break;
+            }
+            // The press a guide stops before, gone or no longer one control: BLOCKED, never healed (an AI is never asked).
+            if (!found && saved.type === "click" && saved.stop) {
+              end = { verdict: "blocked", reason: mask(`${STOP_GONE}: ${labelOf(saved, mask)}${why ? ` (${why})` : ""}; ${WRITE_GUIDE_AGAIN}`) };
               break;
             }
             if (!found) {
@@ -6059,12 +6423,17 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
           const outcome = await tracked(saved);
           actions++;
           if ("blocked" in outcome) {
-            stoppedBefore(outcome.label, true);
+            stoppedBefore(outcome.label, true, outcome.record);
+            if (outcome.stop) stopPress = { n, press: outcome.stop };
             end = blockedBy(outcome.blocked);
             break;
           }
           if ("error" in outcome) {
             note({ label: outcome.label, at: recording.at(), error: mask(outcome.error), cached: true });
+            if (saved.type === "click" && saved.stop) {
+              end = { verdict: "blocked", reason: mask(`${STOP_GONE}: ${outcome.label}; ${WRITE_GUIDE_AGAIN}`) };
+              break;
+            }
             missing = outcome.label;
             healFrom = planned.actions.slice(k);
             healStart = done.length;
@@ -6072,7 +6441,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
             needAi = true;
             break;
           }
-          note({ label: outcome.label, at: recording.at(), cached: true });
+          note({ label: outcome.label, at: recording.at(), cached: true, ...(outcome.record ? { record: outcome.record } : {}) });
           done.push(outcome.done);
           moves.count(outcome);
           if (refusedEnd) {
@@ -6127,8 +6496,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       let aiShows: { role: string; name: string }[] = [];
       // Fresh (or healing): one action at a time, chosen by the AI from what is on the page now.
       if (!end && needAi) {
-        if (!o.brain || (o.noHeal && planned.actions)) {
-          end = unfinished
+        if (!o.brain || (o.noHeal && planned.actions) || stopHeld) {
+          end = stopHeld && o.brain
+            ? { verdict: "not_sure", reason: mask(`${unfinished ? `its saved actions worked, but the step didn't do all it says: ${unfinished}` : !planned.actions ? "this step has no saved actions" : `can't find ${missing ?? "a saved element"}`}; ${STOP_NOT_HEALED}`) }
+            : unfinished
             ? { verdict: "not_sure", reason: mask(`its saved actions worked, but the step didn't do all it says: ${unfinished}; ${o.noHeal && o.brain ? "a test run on another address (--url) isn't healed or planned again" : staleAt.has(i) ? staleSays : "an AI is needed to finish it (run it with --ai)"}`) }
             : { verdict: "not_sure", reason: !planned.actions ? DRAFT_NO_AI : o.noHeal ? `can't find ${missing ?? "a saved element"}; a test run on another address (--url) isn't healed` : `can't find ${missing ?? "a saved element"}; no AI to find another way (--ai)` };
         }
@@ -6558,7 +6929,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
                   continue;
                 }
                 // (the made-up fills of the same form don't count as going on past what it wouldn't make up)
-                note({ label: outcome.label, at: recording.at() });
+                note({ label: outcome.label, at: recording.at(), ...(outcome.record ? { record: outcome.record } : {}) });
                 done.push(outcome.done);
                 if (proofOn || refusalOnly) proofActs.push(actOf(proofSeq++, outcome.done));
                 did.push(outcome.label);
@@ -6947,7 +7318,8 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
             }
           }
           if ("blocked" in outcome) {
-            stoppedBefore(outcome.label);
+            stoppedBefore(outcome.label, undefined, outcome.record);
+            if (outcome.stop) stopPress = { n, press: outcome.stop };
             end = blockedBy(outcome.blocked);
             break;
           }
@@ -6970,7 +7342,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
             history.push(`${outcome.label}: didn't work (${mask(outcome.error)})${passwordGateHint(o.goal, outcome.needs)}`);
           } else {
             sinceNeed++;
-            note({ label: outcome.label, at: recording.at() });
+            note({ label: outcome.label, at: recording.at(), ...(outcome.record ? { record: outcome.record } : {}) });
             history.push(outcome.note ? `${outcome.label}: ${outcome.note}` : outcome.label);
             done.push(outcome.done);
             if (action.type === "slide" && !heldPreSlide) slidToCheck.add(outcome.done);
@@ -7248,7 +7620,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
           const targets = "text" in check && (check.kind === "text_visible") ? [check.text] : "name" in check && check.name ? [check.name] : [];
           const finding = brokenValueFinding(seen, valueWords, [...typedInRun.map((t) => t.value), ...typedHere()], { targets, goal: o.goal });
           const broken = finding?.fails ? finding.line : undefined;
-          if (finding && !finding.fails && pageNotes.length < 3 && !pageNotes.includes(mask(brokenValueNote(finding.line)))) pageNotes.push(mask(brokenValueNote(finding.line)));
+          if (finding && !finding.fails && pageNotes.length < PAGE_NOTES_MAX && !pageNotes.includes(mask(brokenValueNote(finding.line)))) pageNotes.push(mask(brokenValueNote(finding.line)));
           if (broken) end = { verdict: "failed", reason: mask(brokenValueWhy(broken)), evidence: { expected: mask(`${expected(check)}, with real values`), found: mask(broken) } };
           else if ((listed && loadingLine(seen) && !(planned.check.kind !== "none" && planned.check.kind !== "judged" && (await verify(page, check, 0, here())).ok)) || (listedPass && ties(loadingLine(seen))) || listedUnsure(loadingLine(seen))) {
             // Only where its own check held (the case before it never re-measures): a check that failed while loading is re-measured as before.
@@ -7427,12 +7799,13 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     // Never a draft, whatever ran: a draft's checks were never all passed by these judges (a pending sign-in step
     // passed by the session does nothing, so draftDone stays false), and its pass is saved as a plain test.
     const replayedOnly = replay && !healedAny && !draftDone && !o.saved?.draft;
-    /** The last step said NOT SURE, with why (only ever from a pass: nothing here passes anything). */
-    const notSure = (why: string) => {
+    /** The last step said NOT SURE, with why (only ever from a pass: nothing here passes anything). Returns that step. */
+    const notSure = (why: string): StepResult => {
       const last = steps.at(-1)!;
       const said: StepResult = { ...last, verdict: "not_sure", reason: mask(why) };
       steps[steps.length - 1] = said;
       emit({ type: "stepEnd", step: said });
+      return said;
     };
     // The goal's claim about every item of a list or table ("every release is marked longterm", "only pears is
     // listed"), which the plan checked only by one item being there: the engine measures it on every item of the
@@ -7504,10 +7877,10 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       const links = await linksOn(page);
       const listPages = [...navLists, o.url, ...listLinks(listsAbout, links.filter((l) => sameSite(l.href)))];
       // A save the page holds back after the last typing or press (a debounce): waited for, a bounded time, before the change is looked for again.
-      if (writes && recordWrite) await waitForLateSave(writes, { lastSeq: lastDoing(proofActs), lastActionAt, page, ...(o.signal ? { signal: o.signal } : {}) });
-      writeProof = await proveWrite({ listPages, goal: o.goal, acts: proofActs, readings, requests: writes?.list ?? [], navigations: writes?.navs ?? [], endUrl: page.url(), endText: await readPlain(page), lastActionAt, browser, from: page.context(), onSite: sameSite, viewport: page.viewportSize() }).catch((error: unknown) => ({ status: "unmeasured" as const, kind: "none" as const, why: `the change couldn't be looked for again: ${message(error)}` }));
+      if (recordWrite) await waitForLateSave(writes, { lastSeq: lastDoing(proofActs), lastActionAt, page, ...(o.signal ? { signal: o.signal } : {}) });
+      writeProof = await proveWrite({ listPages, goal: o.goal, acts: proofActs, readings, requests: writes.list, navigations: writes.navs, endUrl: page.url(), endText: await readPlain(page), lastActionAt, browser, from: page.context(), onSite: sameSite, viewport: page.viewportSize() }).catch((error: unknown) => ({ status: "unmeasured" as const, kind: "none" as const, why: `the change couldn't be looked for again: ${message(error)}` }));
       // A page that keeps nothing anywhere (no write, no fetch, no socket, nothing new in the browser): said so, with what to do; never a pass by itself.
-      const onlyFacts = writes ? await pageOnlyFacts(page, writes, keptAtStart).catch(() => undefined) : undefined;
+      const onlyFacts = await pageOnlyFacts(page, writes, keptAtStart).catch(() => undefined);
       if (onlyFacts) writeProof = pageOnlyProof(writeProof, { plan: proofPlan(o.goal, proofActs), facts: onlyFacts, readings, acts: proofActs });
       // For diagnosis only: why the page wasn't read as keeping the change only on screen, and what it fetched.
       const elsewhereWhy = onlyFacts ? notPageOnly(onlyFacts) : undefined;
@@ -7589,7 +7962,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         const said: StepResult = { ...last, reason: mask(`measured by the steps' own checks (${viewOnly ? VIEW_ONLY_SEEN : SET_ONLY_SEEN})`) };
         steps[steps.length - 1] = said;
         emit({ type: "stepEnd", step: said });
-      } else if (writeProof.status === "failed" && !seenOnly) notSure(`every step's check held, but opening the page again didn't confirm the change was kept: ${writeProof.why}.${writes && refusedWrite(writes) ? "" : ` ${RELOAD_CHECK_HINT}`}`);
+      } else if (writeProof.status === "failed" && !seenOnly) notSure(`every step's check held, but opening the page again didn't confirm the change was kept: ${writeProof.why}.${refusedWrite(writes) ? "" : ` ${RELOAD_CHECK_HINT}`}`);
       // Every value it typed was copied from the page (a code it shows): no record of the run's own was written, so the judged pass of what the page said back stands.
       // A change that is only things moved (nothing typed to count), each drop measured by the browser
       // landing in its box: the judge's pass of where they are stands, as a measured check's does.
@@ -7670,7 +8043,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         if (plans.length) {
           emit({ type: "working", n: steps.at(-1)!.n, words: "Opening the page again to check what the steps' checks found was kept", at: recording.at() });
           for (const plan of plans) {
-            const p = await proveWrite({ plan, listPages, goal: o.goal, acts: proofActs, readings, requests: writes?.list ?? [], navigations: writes?.navs ?? [], endUrl: page.url(), endText: await readPlain(page), lastActionAt, browser, from: page.context(), onSite: sameSite, viewport: page.viewportSize() }).catch((error: unknown) => ({ status: "unmeasured" as const, kind: "none" as const, why: `the change couldn't be looked for again: ${message(error)}` }));
+            const p = await proveWrite({ plan, listPages, goal: o.goal, acts: proofActs, readings, requests: writes.list, navigations: writes.navs, endUrl: page.url(), endText: await readPlain(page), lastActionAt, browser, from: page.context(), onSite: sameSite, viewport: page.viewportSize() }).catch((error: unknown) => ({ status: "unmeasured" as const, kind: "none" as const, why: `the change couldn't be looked for again: ${message(error)}` }));
             if (p.status === "held" && p.strength === "strong") held.push(p.why);
             // On a page that talks to no server, a control a fresh load doesn't show is a demo's own row: left to the page-only rule.
             // After a write answered ok, only a fresh load showing the control in its old state lowers.
@@ -7692,11 +8065,14 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     }
     // A write a press sent that the server refused (4xx, 5xx, an error body), told by the browser whatever the
     // goal's words ("Claim desk 4" says no save): the change may not have been kept, so never a pass, even with
-    // nothing typed. Not when a fresh load proved the change kept, nor on a goal that only looks (a refused
-    // request there is no outcome of the goal). Only lowers.
-    if (writes && steps.length > 0 && steps.every((s) => s.verdict === "passed") && !o.signal?.aborted && !(writeProof?.status === "held" && writeProof.strength === "strong") && (proofOn || !viewOnlyGoal(o.goal))) {
-      const refused = refusedWrite(writes);
+    // nothing typed. Not when a fresh load proved the change kept. On a goal that only looks (lookOnly), only a
+    // write the press itself sent then counts; the site's own background requests are a note. Only lowers.
+    if (steps.length > 0 && steps.every((s) => s.verdict === "passed") && !o.signal?.aborted && !(writeProof?.status === "held" && writeProof.strength === "strong")) {
+      const looks = lookOnly(o.goal, { proofOn, asks: Boolean(question || itemAsk), card: o.goalCard?.effect });
+      const refused = looks ? refusedOwnWrite(writes) : refusedWrite(writes);
+      const background = looks && !refused ? backgroundRefusal(writes) : undefined;
       if (refused) notSure(`every step's check held, but ${refused}, so the change may not have been kept`);
+      else if (background && pageNotes.length < PAGE_NOTES_MAX) pageNotes.push(mask(background));
     }
     // A step passed on a picture of a drawn page its own presses changed: always said so.
     for (const k of drawnAt) {
@@ -7729,7 +8105,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
           emit({ type: "working", n: s.n, words: `Opening the page again to check what step ${s.n} saved as it was typed`, at: recording.at() });
           const links = await linksOn(page);
           const listPages = [...navLists, o.url, ...listLinks(listsAbout, links.filter((l) => sameSite(l.href)))];
-          p = await proveWrite({ listPages, goal: "", acts, readings, requests: writes?.list ?? [], navigations: writes?.navs ?? [], endUrl: page.url(), endText: await readPlain(page), lastActionAt, browser, from: page.context(), onSite: sameSite, viewport: page.viewportSize() }).catch((error: unknown) => ({ status: "unmeasured" as const, kind: "none" as const, why: `the change couldn't be looked for again: ${message(error)}` }));
+          p = await proveWrite({ listPages, goal: "", acts, readings, requests: writes.list, navigations: writes.navs, endUrl: page.url(), endText: await readPlain(page), lastActionAt, browser, from: page.context(), onSite: sameSite, viewport: page.viewportSize() }).catch((error: unknown) => ({ status: "unmeasured" as const, kind: "none" as const, why: `the change couldn't be looked for again: ${message(error)}` }));
         }
         if (p.status === "held" && p.strength === "strong") kept = p.why;
         else why = p.status === "held" ? `${p.why}, which a value left by an earlier run could explain too` : p.why;
@@ -7916,7 +8292,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     // A count it can't find a list for stands on a step's own count of the items (stepCounted), never on nothing.
     if (outcomeWatch && !o.signal?.aborted && steps.length > 0 && steps.every((s) => s.verdict === "passed"))
       cardGate = await outcomeWatch.gate(page, {
-        write: recordWrite || Boolean(writeProof) || (proofOn && (writes?.list.length ?? 0) > 0),
+        write: recordWrite || Boolean(writeProof) || (proofOn && writes.list.length > 0),
         keptProof: (writeProof?.status === "held" && writeProof.strength === "strong") || Boolean(o.noReloadCheck),
         downloaded: steps.some((s) => s.verdict === "passed" && s.check.kind === "download_contains"),
         stepCounted: steps.some((s) => s.verdict === "passed" && !s.weak && !s.judged && (s.check.kind === "every_item" || ((s.check.kind === "element_visible" || s.check.kind === "element_state") && s.check.count !== undefined))),
@@ -8161,6 +8537,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         { has: Boolean(o.goalCard), ...(cardGate ? { status: cardGate.status } : {}), ...(cardHeld ? { held: cardHeld } : {}), byName: cardGate?.status === "held" && Boolean(cardGate.byName), checksPage: Boolean(o.goalCard) && cardChecksPage(o.goalCard!) },
         o.goal,
         { holds: judgeHeldReach },
+        o.guide ? { guide: true } : {},
       );
       if (decided.verdict === "not_sure") {
         const why = decided.why;
@@ -8174,6 +8551,8 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
           : { ...last, verdict: "not_sure", reason: mask(`every step passed only on where the test ended (${checked}), and reaching it isn't shown: ${why}`) };
         steps[steps.length - 1] = said;
         emit({ type: "stepEnd", step: said });
+        // Only naming the end page fell short (reachVerdict `end`), on a guide: its steps walked, its end unconfirmed.
+        if (o.guide && decided.end && !blocked && guideOnlyLooks(o.goal, o.goalCard)) endLowered = { step: said, why };
       } else if (decided.verdict === "measured") {
         // No judge, and the goal card's outcome measured the end page: what the goal asks to check there, or, for a
         // goal that asks only to be on that page, the page itself by a heading naming it. A measured pass.
@@ -8187,7 +8566,25 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       // check the planner chose. A heading of the right name over "Something went wrong", a server error, or back on
       // the page it began on showing what it showed then, is no reach. Only ever NOT SURE, never a pass.
       const problem = await reachProblemOn(page, { start: startedOn, addr: addressOf, ...(startSig ? { startSig } : {}), goal: o.goal, bounceNeedsSig: true, wentBack: GOES_BACK.test(o.goal) && kept.flatMap((k) => k.actions ?? []).at(-1)?.type === "back" });
-      if (problem) notSure(`every step passed (${steps.map((s) => (s.check.kind === "none" ? "no check" : expected(s.check))).join(", ")}), but reaching the page the goal asks for isn't shown: ${problem}`);
+      // A guide's end page, whatever check the planner chose: the page's own by its main heading (guideEndUnnamed).
+      const fact = !problem && o.guide ? guideFactUnread(o.goal) : undefined;
+      const guideEnd = !problem && !fact && o.guide ? guideEndUnnamed(o.goal, (await endPageFacts(page))?.heading ?? "") : undefined;
+      const why = problem ?? fact ?? guideEnd;
+      const said = why ? notSure(`every step passed (${steps.map((s) => (s.check.kind === "none" ? "no check" : expected(s.check))).join(", ")}), but reaching the page the goal asks for isn't shown: ${why}`) : undefined;
+      // Only the guide's end page unnamed by its main heading: its steps walked, its end unconfirmed.
+      if (said && guideEnd && why === guideEnd && guideOnlyLooks(o.goal, o.goalCard)) endLowered = { step: said, why: guideEnd };
+    }
+    // A FACT question whose last step's check shows nothing about the site (saysNothingOfSite: it said the question back,
+    // or the tester wrote it), passed or NOT SURE, on a page that reads as an error page ("Something went wrong", a
+    // server error, a missing page): the site failed to show the answer. FAIL, as a check of the page's own would.
+    const last = steps.at(-1);
+    if (question?.kind === "fact" && !o.signal?.aborted && !stopped && last && (last.verdict === "passed" || last.verdict === "not_sure") && steps.slice(0, -1).every((s) => s.verdict === "passed") && saysNothingOfSite(last.check, question)) {
+      const broken = await errorPageSays(page, { start: startedOn, goal: o.goal });
+      if (broken) {
+        const said: StepResult = { ...last, verdict: "failed", reason: mask(`the page it reached is an error page: it says "${clip(broken, 80)}"`), evidence: { expected: mask(`the page the question's answer is on (${expected(last.check)})`), found: mask(`an error page: ${clip(broken, 80)}`) } };
+        steps[steps.length - 1] = said;
+        emit({ type: "stepEnd", step: said });
+      }
     }
     // A last step whose check didn't hold on a sign-in wall the goal never asked to get past (the Docs link
     // opens "Sign in to continue"), with no account to sign in as: the run had no account, so what the step
@@ -8225,7 +8622,13 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     if (cardGate && !o.signal?.aborted && steps.length > 0 && steps.every((s) => s.verdict === "passed")) {
       const last = steps.at(-1)!;
       const translated = translatedOnly(cardGate, steps.some((s) => Boolean(s.judged) || s.check.kind === "judged"));
-      if (cardGate.status === "not_held") notSure(cardNotHeld(cardGate.why));
+      if (cardGate.status === "not_held") {
+        const said = notSure(cardNotHeld(cardGate.why));
+        // A guide whose goal only looks (it asks nothing made, changed or kept, and its card names no action): the end
+        // page not showing the card's outcome is its end unconfirmed. A goal that changes something is never walked so:
+        // its outcome not holding may be the change not made.
+        if (o.guide && guideOnlyLooks(o.goal, o.goalCard)) endLowered = { step: said, why: cardGate.why };
+      }
       else if (translated) notSure(translated);
       else if (cardHeld && last.judged) {
         const { judged: _judged, ...rest } = last;
@@ -8233,6 +8636,53 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         steps[steps.length - 1] = measured;
         emit({ type: "stepEnd", step: measured });
       }
+    }
+    // A FACT question's answer (answer.ts answerGate): every step passed, so the page that answers it is still open.
+    // The AI points at the numbered pieces of a fresh view that hold the item and its values; code reads and proves each
+    // on this page and writes the answer, or the run is NOT SURE. A replay proves the saved parts again with no AI.
+    // Signed out only, the answer may press the page's Monthly/Yearly switch once to read the other price. Only ever
+    // lowers a verdict, never raises one.
+    if (question?.kind === "fact" && !o.signal?.aborted && !stopped && steps.length > 0 && steps.every((s) => s.verdict === "passed")) {
+      emit({ type: "working", n: steps.at(-1)!.n, words: replay && o.saved?.answer ? "Checking the saved answer is still on the page" : "Reading the answer off the page", at: recording.at() });
+      const frames = [page, ...page.frames().filter((f) => f !== page.mainFrame() && sameSite(ownerAddress(f))).slice(0, ANSWER_FRAMES)];
+      const answerOf = o.brain?.answer?.bind(o.brain);
+      const got = await answerGate(question, {
+        mask,
+        text: mask(await deepTextWithFrames(page, sameSite).catch(() => "")),
+        frames,
+        goal: o.goal,
+        typed: typedInRun.map((t) => t.value),
+        judged: Boolean(judgeLift) || steps.some((s) => Boolean(s.judged) || s.check.kind === "judged"),
+        url: addressOf(page.url()),
+        title: await page.title().catch(() => ""),
+        replay,
+        ...(o.saved?.answer ? { saved: o.saved.answer } : {}),
+        ...(answerOf ? { ask: answerOf } : {}),
+        ...(notes ? { notes } : {}),
+        look: async () => {
+          const view = await observe(page, mask, undefined, ANSWER_VIEW_CHARS, { onSite: sameSite, pluck: true, about: answerAbout(question) }).catch(() => undefined);
+          return view?.pieces ? { text: view.text, refs: view.refs, pieces: view.pieces, ...(view.itemsCut ? { itemsCut: view.itemsCut } : {}) } : undefined;
+        },
+        ...(!o.storageState && !o.secrets
+          ? {
+              press: (period: Period, name?: string) => pressPeriod(page, period, { sameSite, ...(name ? { name } : {}), onPress: (pressing) => emit({ type: "working", n: steps.at(-1)!.n, words: mask(`Pressing "${pressing}" to read the ${PERIOD_ADJ[period]} price`), at: recording.at() }) }),
+              reread: async () => mask(await deepTextWithFrames(page, sameSite).catch(() => "")),
+            }
+          : {}),
+      });
+      if ("miss" in got) {
+        answerMiss = mask(got.miss);
+        notSure(got.says);
+      } else proven = got;
+    }
+    // A find's item (found.ts): code reads the end page's own title, address and owner, and the list it was opened
+    // from. A named owner the page doesn't give, or a "latest" no sort or date proves, is NOT SURE, saying which.
+    // Only ever lowers a verdict, never raises one.
+    if (itemAsk && !o.signal?.aborted && !stopped && steps.length > 0 && steps.every((s) => s.verdict === "passed")) {
+      emit({ type: "working", n: steps.at(-1)!.n, words: "Reading what it found off the page", at: recording.at() });
+      const got = foundOf(itemAsk, { ...(await readItem(page)), url: addressOf(page.url()) }, listReads);
+      if (got.unsure) notSure(got.unsure);
+      else if (got.found) found = { ...got.found, text: mask(got.found.text), title: mask(got.found.title), ...(got.found.owner ? { owner: mask(got.found.owner) } : {}) };
     }
     // The page the run ended on answered "too many requests" (HTTP 429, or the 419 some sites send for it): the
     // site refused this visit, so a step that ended NOT SURE or FAIL there measured the refusal, not the page.
@@ -8269,7 +8719,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
         emit({ type: "stepEnd", step: said });
       }
     }
-    writes?.stop();
+    writes.stop();
     // The bench only (CM_END_TEXT names a file): the final page's text, every frame and open shadow root,
     // so a score can check the page's own success line, not only the verdict. Never in a normal run.
     if (process.env.CM_END_TEXT) await writeEndText(page, process.env.CM_END_TEXT, secretsOnly(mask)).catch(() => {});
@@ -8319,9 +8769,39 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
       steps[steps.length - 1] = { ...last, verdict: "not_sure", reason: mask(`${capped.why}, so it can't pass on these checks; add a measured line that holds the goal's words, or run with the goal's own plan`) };
     }
   }
+  // A HOW-TO question's answer is the route the browser took (answer.ts routeOf), every step measured; a step that
+  // doesn't show it got there is no route, NOT SURE. And a question is never a PASS without a proven answer.
+  if (question && steps.length && steps.every((s) => s.verdict === "passed")) {
+    const lower = (why: string) => {
+      const last = steps[steps.length - 1]!;
+      steps[steps.length - 1] = { ...last, verdict: "not_sure", reason: mask(why) };
+    };
+    if (question.kind === "howto") {
+      const r = routeOf(steps, question);
+      if (r.why !== undefined) {
+        answerMiss = mask(`Couldn't show the way: ${r.why}`);
+        lower(answerMiss);
+      } else {
+        const answer = howtoAnswer(r.route.map(mask), mask(r.see), endUrl ?? addressOf(o.url));
+        const same = replay && o.saved?.answer?.text === answer.text;
+        proven = { answer: same ? { ...answer, checkedAgain: true } : answer, fresh: !same };
+      }
+    } else if (!proven) {
+      answerMiss ??= "no answer was proven on the page";
+      lower(answerMiss);
+    }
+  }
+  // A guide that asks for a fact (guideFactUnread) is proven only by an answer read off the page (answer.ts), never by
+  // any page reached, check held or route shown, whatever the plan's shape: with no fact read, any pass is NOT SURE.
+  const factUnread = o.guide && proven?.answer.kind !== "fact" && guideFactUnread(o.goal) ? "the guide asks for a fact, and no answer to it was read" : undefined;
+  if (factUnread && steps.length && steps.every((s) => s.verdict === "passed")) {
+    const last = steps[steps.length - 1]!;
+    steps[steps.length - 1] = { ...last, verdict: "not_sure", reason: mask(factUnread) };
+    answerMiss ??= factUnread;
+  }
   // A judged step the judge was unsure about that the run went on past: a later step's FAIL is the verdict.
   const first = steps.find((s) => foundOnWay.has(s)) ?? steps.find((s) => s.verdict !== "passed" && !wentOn.has(s)) ?? steps.find((s) => s.verdict !== "passed");
-  const verdict: TestVerdict = !first ? "pass" : first.verdict === "failed" ? "fail" : first.verdict === "blocked" ? "blocked" : "not_sure";
+  const verdict: TestVerdict = !first ? (factUnread ? "not_sure" : "pass") : first.verdict === "failed" ? "fail" : first.verdict === "blocked" ? "blocked" : "not_sure";
   // The kind of evidence the PASS rests on, from what decided it, never from the planner's check kinds:
   // "reached" (only a page reached, said so), "judged" (an AI judge's "holds" is what passed a step, or
   // the goal judge's "holds" stood in for a check that held before its step), else "measured".
@@ -8333,7 +8813,22 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   // fresh load showed kept (a search's own query on its results page is not a write).
   // A goal card outcome measured on the end page is what shows the outcome (outcome.ts): not a thin measure.
   const thin = verdict === "pass" ? thinMeasure(steps, { typed: writeProof ? typedAll : [], kept: writeProof?.status === "held" }) : undefined;
-  const passKind: TestResult["passKind"] = verdict !== "pass" ? undefined : steps.some((s) => s.verdict === "passed" && s.judged) || judgeDecided ? "judged" : reached && !cardMeasuredIt && steps.every((s) => s.verdict === "passed" && ADDRESS_ONLY_KINDS.has(s.check.kind)) ? "reached" : thin && !cardMeasuredIt ? "weak" : "measured";
+  // A question's proven answer was measured on the end page by code (its quotes, values, block and period), or its
+  // route by every step's measured check: measured, whatever its steps' own checks were (held at start, a page reached).
+  const answered = verdict === "pass" && proven ? proven : undefined;
+  const passKind: TestResult["passKind"] = verdict !== "pass" ? undefined : answered ? "measured" : steps.some((s) => s.verdict === "passed" && s.judged) || judgeDecided ? "judged" : reached && !cardMeasuredIt && steps.every((s) => s.verdict === "passed" && ADDRESS_ONLY_KINDS.has(s.check.kind)) ? "reached" : thin && !cardMeasuredIt ? "weak" : "measured";
+  // A guide's end unconfirmed, and nothing else short (TestResult.endUnconfirmed): a reach-only pass whose page the goal
+  // named nothing to check on, or a NOT SURE said only by the end page's check, its step still the last as it was said,
+  // every step before it passed. Never for a run that stopped, met a wall, was cut off, or asks a fact it didn't read.
+  // A goal that changes something is never walked (guideOnlyLooks): its steps may hold by address on a form that never saved.
+  const endOnly = o.guide && guideOnlyLooks(o.goal, o.goalCard) && !stopped && !walled && !factUnread && !o.signal?.aborted && steps.length > 0;
+  const endUnconfirmed = !endOnly
+    ? undefined
+    : passKind === "reached" && reached === REACHED_NOTHING_NAMED
+    ? reached
+    : verdict === "not_sure" && endLowered && steps.at(-1) === endLowered.step && steps.slice(0, -1).every((s) => s.verdict === "passed")
+    ? mask(endLowered.why)
+    : undefined;
   const result: TestResult = {
     goal: mask(o.goal),
     url: mask(o.url),
@@ -8359,6 +8854,7 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     ...(passKind ? { passKind } : {}),
     ...(cardGate ? { cardCheck: { status: cardGate.status, why: mask(cardGate.why) } } : {}),
     ...(passKind === "reached" && reached ? { reached } : {}),
+    ...(endUnconfirmed ? { endUnconfirmed } : {}),
     ...(passKind === "weak" && thin ? { passNote: mask(thin) } : {}),
     ...(o.viewport ? { viewport: { width: o.viewport.width, height: o.viewport.height, ...(o.viewport.name ? { name: o.viewport.name } : {}) } } : {}),
     ...(steps.some((s) => s.verdict === "passed" && s.judged) ? { judged: steps.filter((s) => s.verdict === "passed" && s.judged).length } : {}),
@@ -8375,12 +8871,18 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
     ...(appLog?.entries().length ? { log: appLog.entries() } : {}),
     ...(protections.length ? { protection: protections } : {}),
     ...(checksLoosened ? { loosened: LOOSENED_LABEL } : {}),
+    ...(question ? { question: { kind: question.kind, subject: question.subject, ...(question.qualifier ? { qualifier: question.qualifier } : {}), ...(question.period ? { period: question.period } : {}) } } : {}),
+    ...(answered ? { answer: answered.answer } : {}),
+    ...(answerMiss && verdict !== "pass" ? { answerMiss } : {}),
+    ...(verdict === "pass" && found ? { found } : {}),
   };
   // A draft that passed is saved as a plain test, whatever it took: its first pass is what clears it.
   // A run on another address (--url in a suite) saves nothing: its test is the one at its own address.
   // A plan the person edited is saved as theirs (cache.ts writeSaved keeps the mark; the edit guards ran when it was made).
   const personSave = personSaveMark({ edited: planEdited, fromFile: editedFromFile, loosened: checksLoosened });
-  const save = verdict === "pass" && !o.noHeal && (!replay || healedAny || draftDone || o.saved?.draft || planEdited) ? { goal: o.goal, url: o.url, steps: kept, rules: RULES, planRules: PLAN_RULES, ...(o.visitor ? { visitor: true as const } : {}), ...(o.identity ? { identity: o.identity } : {}), ...(notesId ? { notes: notesId } : {}), ...personSave } : undefined;
+  // A question keeps its proven answer, so a replay checks it again; a replay that found a new one saves that.
+  const savedAnswer = answered && question ? { answer: savedAnswerOf(answered.answer, question, answered.period) } : {};
+  const save = verdict === "pass" && !o.noHeal && (!replay || healedAny || draftDone || o.saved?.draft || planEdited || Boolean(answered?.fresh)) ? { goal: o.goal, url: o.url, steps: kept, rules: RULES, planRules: PLAN_RULES, ...(o.visitor ? { visitor: true as const } : {}), ...(o.identity ? { identity: o.identity } : {}), ...(notesId ? { notes: notesId } : {}), ...personSave, ...savedAnswer } : undefined;
   // A finished NOT SURE or FAIL keeps a draft (draft.ts): the steps that passed with what was done, the rest with the
   // checks planned for them, so the next run does the same checks instead of planning new ones. Never after a run
   // that couldn't finish (stopped, out of time or actions, a lost session, a step BLOCKED), with no AI (nothing new was
@@ -8393,7 +8895,22 @@ export async function runTest(o: RunOptions): Promise<RunOutcome> {
   // A starter draft (learn's, its checks not planned by this tester) stays one: it never takes the tester's own mark.
   const engineMark = !o.saved?.draft || engineDraft;
   const draft = draftSteps ? { goal: o.goal, url: o.url, steps: draftSteps.steps, rules: RULES, planRules: PLAN_RULES, draft: true as const, ...personSave, ...(engineMark && !planEdited ? { pendingFrom: draftSteps.pendingFrom } : {}), ...(o.visitor ? { visitor: true as const } : {}), ...(o.identity ? { identity: o.identity } : {}), ...(notesId ? { notes: notesId } : {}) } : undefined;
-  return { result, ...(save ? { save } : {}), ...(draft ? { draft } : {}), ...(sessionExpired && verdict !== "pass" ? { sessionExpired: true as const } : {}) };
+  // A guide's run that stopped before its last press, and only there (every step before it passed, the press the last
+  // step's last action, met and shown): its steps up to that press, the press kept as the stop a replay never makes.
+  // Whoever saves it decides it is the guide's last press (guide-writer.ts finalStop). Not after a plain replay, and
+  // never for a guide that asks for a fact with none read (factUnread): the steps up to a press never show a fact.
+  const lastStep = steps.at(-1);
+  const stopAction = lastStep?.actions.at(-1);
+  const upToStop = o.guide && !factUnread && verdict === "blocked" && !o.noHeal && !stopped && !o.signal?.aborted && !walled && stopPress && lastStep?.n === stopPress.n && stopAction?.blocked && stopAction.record && kept.length === steps.length && steps.slice(0, -1).every((s) => s.verdict === "passed") && (!replay || healedAny || draftDone || planEdited)
+    ? { goal: o.goal, url: o.url, steps: kept.map((s, k) => (k === kept.length - 1 ? { ...s, actions: [...(s.actions ?? []), stopPress!.press] } : s)), rules: RULES, planRules: PLAN_RULES, ...(o.visitor ? { visitor: true as const } : {}), ...(o.identity ? { identity: o.identity } : {}), ...(notesId ? { notes: notesId } : {}), ...personSave }
+    : undefined;
+  // A guide's NOT SURE whose end alone is unconfirmed (endUnconfirmed): every step as it was done, so guide check replays
+  // it whole with no AI, and the end page's check runs on it again. Whoever saves it decides it is walked
+  // (guide-writer.ts walkedOf). Not after a plain replay; never a pass's save, nor where a step didn't run.
+  const walk = endUnconfirmed && verdict === "not_sure" && !o.noHeal && kept.length === steps.length && (!replay || healedAny || draftDone || planEdited)
+    ? { goal: o.goal, url: o.url, steps: kept, rules: RULES, planRules: PLAN_RULES, ...(o.visitor ? { visitor: true as const } : {}), ...(o.identity ? { identity: o.identity } : {}), ...(notesId ? { notes: notesId } : {}), ...personSave }
+    : undefined;
+  return { result, ...(save ? { save } : {}), ...(draft ? { draft } : {}), ...(upToStop ? { upToStop } : {}), ...(walk ? { walk } : {}), ...(sessionExpired && verdict !== "pass" ? { sessionExpired: true as const } : {}) };
 }
 
 /**
@@ -8535,6 +9052,20 @@ export function replanOf(saved: Pick<SavedTest, "goal" | "steps" | "planRules" |
   const notesChanged = o.notes !== undefined && (engineDraft || (!saved.draft && saved.steps.every((s) => s.actions))) && (saved.notes ?? "") !== o.notes;
   return { stale, owned, ...(notesChanged && able ? { why: NOTES_CHANGED } : {}) };
 }
+
+/** Whether a saved test holds a guide's stop (CachedAction stop): the press it stops before, never made. */
+export function holdsStop(saved: Pick<SavedTest, "steps"> | undefined): boolean {
+  return Boolean(saved?.steps.some((s) => s.actions?.some((a) => a.type === "click" && a.stop)));
+}
+
+/** A replay's BLOCKED when the press a guide stops before can't be found as one control: never healed. */
+export const STOP_GONE = "the final press it stops before is gone";
+
+/** How to get past a stop test that no longer fits the site: writing the guide plans its route fresh (guide-command.ts). */
+export const WRITE_GUIDE_AGAIN = 'write it again with: npx contextmachines guide "<how>" --url …';
+
+/** Why a step of a saved test that holds a guide's stop wasn't finished by an AI. */
+export const STOP_NOT_HEALED = `a test that stops before a guide's last press is never healed or planned again, so an AI can never press it: ${WRITE_GUIDE_AGAIN}`;
 
 /** replanOf's reason when a draft the tester wrote was planned under older planning rules. */
 export const DRAFT_RULES_CHANGED = "this draft's checks were planned under older planning rules";

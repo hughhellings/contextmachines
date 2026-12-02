@@ -7,10 +7,10 @@
  */
 import type { Browser } from "playwright";
 import { guardSite, onSite, refusedName, refusedSignedOut } from "./act.ts";
-import { botWall, BotWalled, WallWatch } from "./botwall.ts";
+import { blockPageName, botWall, BotWalled, startBlock, WallWatch } from "./botwall.ts";
 import { maskOptions } from "./maskshot.ts";
 import { launch, SIZE } from "./record.ts";
-import { notFound, openAsVisitor, shortAddress } from "./run.ts";
+import { notFound, openAsVisitor, openedAnswer, shortAddress } from "./run.ts";
 
 export interface PageLook {
   url: string;
@@ -107,9 +107,20 @@ export async function lookAt(asked: string, o: { browser?: Browser; headed?: boo
       rejected = (await openAsVisitor(page, url, consent, watch)) ?? rejected;
       wall = await watch.stands(page);
     }
-    if (wall) {
+    // A block page (a short 403 that says it blocks bots, and nothing of a site, botwall.ts startBlock): the
+    // site refused the test browser. Said as that, the same words a run says (its host, as the run's, from the
+    // page's own address), and nothing is suggested.
+    const block = wall ? undefined : await startBlock(page, openedAnswer(page));
+    if (wall || block) {
       const shot = await page.screenshot({ type: "jpeg", quality: 70, timeout: 10_000, ...maskOptions(page) }).catch(() => undefined);
-      throw new BotWalled(new URL(url).host, wall, shot);
+      const host = (() => {
+        try {
+          return new URL(page.url()).host || new URL(url).host;
+        } catch {
+          return new URL(url).host;
+        }
+      })();
+      throw block ? new BotWalled(host, blockPageName(block), shot, block) : new BotWalled(new URL(url).host, wall!, shot);
     }
     const read = async (): Promise<PageLook> => ({ url: page.url(), title: await page.title().catch(() => ""), ...(await page.evaluate(readPage).catch(() => ({ headings: [], nav: [], search: [], buttons: [], video: false }))) });
     const home = await read();

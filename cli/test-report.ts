@@ -11,6 +11,7 @@ import { buildView, checkLine, NOT_CHECKED_NOTE, ranSource } from "../packages/s
 import { fillLine } from "../packages/scanner/src/tester/fill.ts";
 import type { StepResult, TestResult } from "../packages/scanner/src/tester/types.ts";
 import { blockedNote, missedTry, passedNote, plainFound, plainRoles, plainWords } from "./report-words.ts";
+import { answerMissParts } from "./result-view.ts";
 
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
@@ -96,7 +97,7 @@ export function passesWhenSection(result: TestResult): string {
   // A check a person loosened (typed "weaker"): said in every report, with or without the goal's outcomes.
   const loosened = result.loosened ? `<p class="note notchecked">${esc(result.loosened)}</p>` : "";
   if (view.noOutcomes) return loosened ? `<section class="confirm passes">\n<h2>This test passes when</h2>\n${loosened}\n</section>` : "";
-  const items = view.bullets.map((b) => `<li${b.verdict && b.verdict !== "passed" ? ' class="bad"' : ""}>${b.verdict ? `${MARK[b.verdict]} ` : ""}${esc(b.words)} ${b.steps.length ? `<span class="tag">step${b.steps.length === 1 ? "" : "s"} ${b.steps.join(", ")} · measured</span>` : `<span class="tag notchecked">NOT CHECKED</span>`}</li>`);
+  const items = view.bullets.map((b) => `<li${b.verdict && b.verdict !== "passed" ? ' class="bad"' : ""}>${b.verdict ? `${MARK[b.verdict]} ` : ""}${esc(b.words)} ${b.steps.length ? `<span class="tag">step${b.steps.length === 1 ? "" : "s"} ${b.steps.join(", ")} · measured</span>` : b.byAnswer ? `<span class="tag">the ANSWER · measured</span>` : `<span class="tag notchecked">NOT CHECKED</span>`}</li>`);
   if (view.freshLoad && !view.freshLoad.off) items.push(`<li${view.freshLoad.status === "failed" ? ' class="bad"' : ""}>(and the site still shows it after a reload) <span class="tag">${view.freshLoad.status === "unmeasured" ? "not measured" : "measured"}</span></li>`);
   const note = view.bullets.some((b) => !b.steps.length) ? `<p class="note">${esc(NOT_CHECKED_NOTE)}</p>` : "";
   return `<section class="confirm passes">
@@ -174,6 +175,44 @@ export const A11Y_CSS = `.a11y { border: 1px solid var(--line); border-left: 3px
 .a11y li { margin: 2px 0; overflow-wrap: anywhere; font-size: 14px; }
 .a11y li.more, .a11y .where { color: var(--muted); font-size: 13px; }`;
 
+/** An address as a reader sees it in a "Seen on" line: host and path, redacted. */
+function seenOn(url: string): string {
+  const shown = publicUrl(url);
+  try {
+    const u = new URL(shown);
+    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
+  } catch {
+    return shown;
+  }
+}
+
+/**
+ * A question's answer at the top of the report, only on a PASS: the answer, each quote of the page's own words with
+ * where it was seen (a HOW-TO: its route), and how it was measured. A question with no proven answer: why, in a box.
+ */
+export function answerSection(result: TestResult): string {
+  const a = result.verdict === "pass" ? result.answer : undefined;
+  if (!a) {
+    const miss = result.answerMiss && result.verdict === "not_sure" ? answerMissParts(result.answerMiss) : undefined;
+    return miss ? `<p class="wall">${miss.headline}: ${esc(plainWords(miss.saw))}</p>` : "";
+  }
+  const pressedFor = (quote: string) => a.parts?.find((p) => p.pressed && p.quote === quote)?.pressed;
+  const quotes = a.quotes.map((q) => `<blockquote>${esc(q.text)}<footer>Seen on <a href="${esc(publicUrl(q.url))}">${esc(seenOn(q.url))}</a>${pressedFor(q.text) ? ` · after pressing "${esc(pressedFor(q.text)!)}"` : ""}${a.checkedAgain ? " · checked again just now" : ""}</footer></blockquote>`).join("\n");
+  const body = a.kind === "howto" ? `<ol>${(a.route ?? []).map((r) => `<li>${esc(r)}</li>`).join("")}</ol>\n<p class="note">You'll see:</p>\n${quotes}` : `<p class="said">${esc(a.text)}</p>\n${quotes}\n<p class="note">Measured: every quote is on the page, in the same box as what was asked about. It says where it was seen, not that the site is right.</p>`;
+  return `<section class="answer">\n<h2>Answer</h2>\n${body}${a.changedFrom ? `\n<p class="note">Changed since it was saved (was "${esc(a.changedFrom)}").</p>` : ""}\n</section>`;
+}
+
+/**
+ * What a find ended on, at the top of the report, only on a PASS: the Found line code wrote from the page's own title,
+ * address and owner, and where the owner and "latest" were read.
+ */
+export function foundSection(result: TestResult): string {
+  const f = result.verdict === "pass" ? result.found : undefined;
+  if (!f) return "";
+  const read = [f.owner && f.ownerFrom ? `who it's by from the page's ${f.ownerFrom}` : "", f.latest ? `"latest" from the list it was opened from (${f.latest})` : ""].filter(Boolean);
+  return `<section class="answer">\n<h2>Found</h2>\n<p class="said">${esc(f.text)}</p>\n<p class="note">Read off the page it ended on: its title and address${read.length ? `, ${esc(read.join(", and "))}` : ""}. It says what the page says, not that the site is right.</p>\n</section>`;
+}
+
 export function testReportPage(result: TestResult, extras: ReportExtras): string {
   const video = Boolean(result.video);
   const fine = result.ms < 60_000;
@@ -199,7 +238,7 @@ export function testReportPage(result: TestResult, extras: ReportExtras): string
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Test ${esc(VERDICT_WORDS[result.verdict])}: ${esc(result.goal)}</title>
+<title>${result.verdict === "pass" && result.answer ? "Answer" : `Test ${esc(VERDICT_WORDS[result.verdict])}`}: ${esc(result.goal)}</title>
 <style>
 :root { --bg: #ffffff; --fg: #17181c; --muted: #5d6270; --line: #e3e5ea; --card: #f6f7f9; --pass: #16794a; --fail: #c62828; --warn: #a15c00; --accent: #2b59c3; }
 @media (prefers-color-scheme: dark) { :root { --bg: #111317; --fg: #e8e9ec; --muted: #9aa0ac; --line: #2a2d34; --card: #181b20; --pass: #4cc38a; --fail: #ff6b6b; --warn: #f0a640; --accent: #7aa2ff; } }
@@ -211,6 +250,12 @@ h1 { font-size: 22px; margin: 0 0 4px; overflow-wrap: anywhere; }
 .verdict.pass { background: var(--pass); } .verdict.fail { background: var(--fail); } .verdict.blocked, .verdict.not_sure { background: var(--warn); }
 .meta { color: var(--muted); margin: 0 0 16px; }
 .stopped { color: var(--warn); }
+.answer { border: 1px solid var(--line); border-left: 3px solid var(--pass); border-radius: 8px; padding: 10px 14px; margin: 0 0 16px; overflow-wrap: anywhere; }
+.answer h2 { font-size: 16px; margin: 0 0 2px; }
+.answer .said { font-size: 18px; font-weight: 600; margin: 4px 0 8px; }
+.answer blockquote { margin: 6px 0; padding-left: 10px; border-left: 2px solid var(--line); }
+.answer footer { color: var(--muted); font-size: 13px; }
+.answer ol { margin: 6px 0; padding-left: 22px; }
 .wall { color: var(--warn); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 10px 14px; margin: 0 0 16px; overflow-wrap: anywhere; }
 video { width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #000; margin-bottom: 16px; position: sticky; top: 0; z-index: 1; max-height: 45vh; }
 .signinvideo { margin: 0 0 16px; font-size: 14px; }
@@ -264,8 +309,10 @@ ${A11Y_CSS}
 <body>
 <main>
 <h1><span class="verdict ${result.verdict}">${VERDICT_WORDS[result.verdict]}</span>${esc(result.goal)}</h1>
+${result.typedGoal ? `<p class="meta typed">As you typed it: ${esc(result.typedGoal)}</p>` : ""}
 <p class="meta">${esc(host)} · ${meta.map(esc).join(" · ")}</p>
 ${result.endUrl ? `<p class="meta addresses">Started at <code>${esc(publicUrl(result.url))}</code> · ended at <code>${esc(publicUrl(result.endUrl))}</code></p>` : ""}
+${answerSection(result)}${foundSection(result)}
 ${passesWhenSection(result)}
 ${confirmSection(result)}
 ${result.replanned ? `<p class="stopped">${esc(plainWords(result.replanned))}</p>` : ""}

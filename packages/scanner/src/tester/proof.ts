@@ -26,7 +26,7 @@
  * No AI here. The run (run.ts) turns a proof that failed into NOT SURE, never PASS, and a write whose
  * only support is the AI judge into NOT SURE too.
  */
-import type { Browser, BrowserContext, Page, Request, Response } from "playwright";
+import type { Browser, BrowserContext, Frame, Page, Request, Response } from "playwright";
 import { siteOf } from "./act.ts";
 import { hasMarker, type Marker } from "./marker.ts";
 import { ownerAddress } from "./observe.ts";
@@ -96,6 +96,8 @@ export interface WriteRequest {
   analytics?: true;
   /** When it was sent among the run's requests and page loads (WriteWatch): a write sent before a press's page load is the press's own. */
   order?: number;
+  /** Sent as a beacon (navigator.sendBeacon, a link's ping): sent and never waited on, so no look-only goal's own outcome. */
+  beacon?: true;
 }
 
 /** A write that only counts or reports (analytics, error reports, logs): never a save, wherever it goes. */
@@ -499,6 +501,12 @@ export interface Measured {
   boxes?: Record<string, string>;
   /** The toggle's state, when one was looked for and found. */
   state?: boolean;
+  /**
+   * Read while the page was still loading what it shows (one of the site's own documents, scripts or
+   * fetches not yet answered, or answered under SETTLE_QUIET_MS ago): a value missing then may only be
+   * not drawn yet, so it never proves a delete.
+   */
+  unsettled?: true;
 }
 
 /** The write requests the press caused, read as support: "" when one succeeded, the failure when all failed. */
@@ -650,6 +658,11 @@ export function judgeProof(
         const was = b?.get(v);
         seen.push({ value: v, url: m.url, ...(was !== undefined ? { before: was } : {}), after });
         if (was === undefined || was < 1) continue;
+        // Still loading when read (freshLook settle): a value not drawn yet is no delete.
+        if (m.unsettled && after < was) {
+          worst ??= `after a fresh load of ${pathOf(m.url)}, the page was still loading what it shows, so whether "${v}" went can't be told`;
+          continue;
+        }
         if (after === was - 1) return heldUnless(support, { status: "held", kind: "gone", strength: "strong", why: `after a fresh load of ${pathOf(m.url)}, "${v}" shows ${plural(after)}, one fewer than before the delete (${was})`, seen, ...requests });
         const row = goneByRow(v, was, after, o.bareBefore && pageIn(o.bareBefore, m.url)?.get(v), m.bare?.[v]);
         if (row) return heldUnless(support, { status: "held", kind: "gone", strength: "strong", why: `after a fresh load of ${pathOf(m.url)}, ${row}`, seen, ...requests });
@@ -985,7 +998,20 @@ export interface FreshOptions {
   /** Fresh loads of the first page in all, and the pause between them (a slow save), ms. */
   tries?: number;
   retryMs?: number;
+  /** Count a reading only once the page's own loading is done (freshLook): set for a delete, where a value's absence is the proof. */
+  settle?: boolean;
 }
+
+/** How long the site's own loading must have been quiet before an absence read on a page opened again counts, ms. */
+export const SETTLE_QUIET_MS = 300;
+/**
+ * How long a page opened again may take to settle before its watch starts, ms: a slow list fetch (a
+ * loaded machine, a slow site) is waited for, and the watch begins only once it has landed. A page
+ * still loading at the end of this is read as still loading (never held).
+ */
+export const SETTLE_CAP_MS = 15_000;
+/** The loads that can bring what a page shows: its documents, scripts and fetches (never images, fonts, styles or streams). */
+const SHOWING_LOADS = new Set(["document", "script", "xhr", "fetch"]);
 
 /**
  * One page opened again in a fresh context and read until `enough` says so or the watch ends: the
@@ -1049,6 +1075,18 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
     await seeShadowRoots(ctx);
     const page = await ctx.newPage();
     page.on("dialog", (d) => void d.dismiss().catch(() => {}));
+    // The site's own loads still unanswered: a list drawn from a fetch shows nothing until it lands, however slow the machine.
+    const loading = new Set<import("playwright").Request>();
+    let quietSince = Date.now();
+    page.on("request", (r) => {
+      if (SHOWING_LOADS.has(r.resourceType()) && o.onSite(r.url())) loading.add(r);
+    });
+    const answered = (r: import("playwright").Request) => {
+      if (loading.delete(r) && !loading.size) quietSince = Date.now();
+    };
+    page.on("requestfinished", answered);
+    page.on("requestfailed", answered);
+    const settled = () => !o.settle || (loading.size === 0 && Date.now() - quietSince >= SETTLE_QUIET_MS);
     await page.route("**/*", (route) => {
       const r = route.request();
       if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
@@ -1062,6 +1100,7 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
     let runPrint: string | null | undefined;
     for (let attempt = 0; attempt < o.tries; attempt++) {
       if (attempt) await page.waitForTimeout(o.retryMs ?? 1500);
+      loading.clear();
       const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 }).catch((e: unknown) => e as Error);
       if (res instanceof Error) {
         last = { unmeasured: `it couldn't be opened again (${res.message.split("\n")[0]})` };
@@ -1075,7 +1114,12 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
         last = { unmeasured: "it went off the site when opened again" };
         continue;
       }
-      const until = Date.now() + (o.watchMs ?? 2500);
+      const watch = o.watchMs ?? 2500;
+      let until = Date.now() + watch;
+      // A delete's reading counts only once settled: until the page's own loading is done the deadline is
+      // the settle cap, and the watch starts from the first settled reading, so a slow fetch never eats it.
+      const settleUntil = Date.now() + SETTLE_CAP_MS;
+      let settledOnce = !o.settle;
       // A page that shows its sign-in form while it checks the session (then moves on) is waited out.
       const signInUntil = Date.now() + SIGN_IN_GRACE_MS;
       for (;;) {
@@ -1093,6 +1137,7 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
           last = { unmeasured: "opened again, it asked to sign in" };
           break;
         }
+        const calm = settled();
         const text = await readPlain(page);
         const counts = Object.fromEntries(values.map((v) => [v, countIn(text, v)]));
         const st = toggle ? await stateOf(page, toggle) : undefined;
@@ -1102,11 +1147,15 @@ export async function freshLook(url: string, values: readonly string[], toggle: 
         const boxes = Object.fromEntries(inBoxes.flatMap(([v, f]) => (f.box ? [[v, f.box]] : [])));
         const bareText = values.length ? await readBare(page) : "";
         const bare = Object.fromEntries(values.map((v) => [v, countIn(bareText, v)]));
-        const m: Measured = { url: urlKey(page.url()), counts, ...(values.length ? { bare } : {}), ...(st !== undefined ? { state: st } : {}), ...(values.length ? { fields } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(stored.length ? { stored } : {}) };
+        const m: Measured = { url: urlKey(page.url()), counts, ...(values.length ? { bare } : {}), ...(st !== undefined ? { state: st } : {}), ...(values.length ? { fields } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(stored.length ? { stored } : {}), ...(calm && settled() ? {} : { unsettled: true as const }) };
         last = m;
         // Only the run's own values are compared: a live page's ticking never decides anything.
-        if (enough(m)) return m;
-        if (Date.now() >= until) break;
+        if (!m.unsettled && enough(m)) return m;
+        if (!settledOnce && !m.unsettled) {
+          settledOnce = true;
+          until = Date.now() + watch;
+        }
+        if (Date.now() >= (settledOnce ? until : settleUntil)) break;
         await page.waitForTimeout(300);
       }
     }
@@ -1381,7 +1430,7 @@ async function proveWriteAs(o: ProveOptions, plan: ProofPlan): Promise<WriteProo
     // A slow save is waited for (a second fresh load) only where the page can tell, and only on a page
     // the run read before the save: a page first reached after a press is loaded once, never twice.
     const tells = (i === 0 || telling.includes(url)) && before.has(url);
-    const m = await freshLook(url, values, plan.kind === "toggle" ? plan.name : undefined, enough, { ...o, tries: tells ? (o.tries ?? 2) : 1, watchMs: tells ? (o.watchMs ?? 2000) : Math.min(o.watchMs ?? 2000, 1200) }).catch((e: unknown) => ({ unmeasured: e instanceof Error ? e.message.split("\n")[0]! : String(e) }));
+    const m = await freshLook(url, values, plan.kind === "toggle" ? plan.name : undefined, enough, { ...o, ...(plan.kind === "gone" ? { settle: true } : {}), tries: tells ? (o.tries ?? 2) : 1, watchMs: tells ? (o.watchMs ?? 2000) : Math.min(o.watchMs ?? 2000, 1200) }).catch((e: unknown) => ({ unmeasured: e instanceof Error ? e.message.split("\n")[0]! : String(e) }));
     if ("unmeasured" in m) {
       unmeasured.push(`${pathOf(url)}: ${m.unmeasured}`);
       continue;
@@ -1472,15 +1521,22 @@ export class WriteWatch {
   private lastSeq = -1;
   private readonly byRequest = new Map<Request, WriteRequest>();
   private readonly offs: (() => void)[] = [];
-  constructor(page: Page, onSite: (url: string) => boolean) {
+  /** The first page is still loading (`loading`, until loaded()): a write the page sends now is kept in atLoad, not early. */
+  private loading: boolean;
+  /** The address of the link the press now under way pressed: an address change to it with no page load is its new view. */
+  private link: string | undefined;
+  constructor(page: Page, onSite: (url: string) => boolean, o: { loading?: boolean } = {}) {
+    this.loading = Boolean(o.loading);
     const start = (r: Request) => {
       const seq = this.seq >= 0 ? this.seq : this.lastSeq;
       if (seq < 0) {
-        // Before any press: a write the page sends by itself (a heartbeat, a poll) is kept by its address only.
+        // Before any press: a write the page sends by itself (a heartbeat, a poll), kept with its body, so only the
+        // same request later is the page's own: never another one to the same address (a save to a GraphQL endpoint).
+        const own = this.loading ? this.atLoad : this.early;
         try {
-          if (!/^(GET|HEAD|OPTIONS)$/i.test(r.method()) && this.early.size < 200) {
+          if (!/^(GET|HEAD|OPTIONS)$/i.test(r.method()) && own.length < 200) {
             const u = new URL(r.url());
-            this.early.add(`${onSite(r.url()) ? "" : u.hostname} ${r.method().toUpperCase()} ${u.pathname}`);
+            own.push(withBody({ seq, method: r.method().toUpperCase(), path: u.pathname, ...(onSite(r.url()) ? {} : { host: u.hostname }) }, r.postData() ?? ""));
           }
         } catch {
           // an address that can't be read
@@ -1531,7 +1587,7 @@ export class WriteWatch {
         try {
           const u = new URL(r.url());
           if (/^https?:$/.test(u.protocol) && !counting && !foreignPing(r.method(), u, body, topUrl(r)) && this.elsewhere.length < 200) {
-            const w: WriteRequest = { seq, method: r.method(), path: u.pathname, host: u.hostname, ...(late ? { late } : {}), order };
+            const w: WriteRequest = { seq, method: r.method(), path: u.pathname, host: u.hostname, ...(late ? { late } : {}), ...(r.resourceType() === "ping" ? { beacon: true as const } : {}), order };
             this.elsewhere.push(w);
             this.byRequest.set(r, w);
             withBody(w, body);
@@ -1541,7 +1597,8 @@ export class WriteWatch {
         }
         return;
       }
-      const w: WriteRequest = { seq, method: r.method(), path: pathOf(r.url()).split("?")[0]!, ...(late ? { late } : {}), ...(counting ? { analytics: true as const } : {}), order };
+      const beacon = r.resourceType() === "ping";
+      const w: WriteRequest = { seq, method: r.method(), path: pathOf(r.url()).split("?")[0]!, ...(late ? { late } : {}), ...(counting ? { analytics: true as const } : {}), ...(beacon ? { beacon } : {}), order };
       this.list.push(w);
       this.byRequest.set(r, w);
       withBody(w, body);
@@ -1569,6 +1626,12 @@ export class WriteWatch {
       if (w && w.status === undefined) w.failed = "nothing (the request failed)";
     };
     const onRes = (res: Response) => void answered(res);
+    // A pressed link that changed the address to its own with no page load (a single-page app's route): its new view.
+    const moved = (f: Frame) => {
+      if (this.seq < 0 || !this.link || f !== f.page().mainFrame() || this.views.length >= 200) return;
+      const url = urlKey(f.url());
+      if (urlKey(this.link) === url) this.views.push({ seq: this.seq, url, order: this.order++ });
+    };
     // Each tab as itself (`page` may be a Proxy for whichever is shown); add() listens on another.
     this.listen = (p: Page) => {
       let real = p;
@@ -1584,14 +1647,19 @@ export class WriteWatch {
       real.on("request", start);
       real.on("response", onRes);
       real.on("requestfailed", lost);
-      this.offs.push(() => real.off("request", start), () => real.off("response", onRes), () => real.off("requestfailed", lost));
+      real.on("framenavigated", moved);
+      this.offs.push(() => real.off("request", start), () => real.off("response", onRes), () => real.off("requestfailed", lost), () => real.off("framenavigated", moved));
     };
     this.listen(page);
   }
   /** The next request's or page load's place in the run's order. */
   private order = 0;
-  /** Writes the page sent before any press, by host (empty on the site), method and path: its own timer's, never a press's save. */
-  readonly early = new Set<string>();
+  /** Writes the page sent before any press, with their bodies: its own timer's, never a press's save. */
+  readonly early: WriteRequest[] = [];
+  /** Writes the page sent as its first page loaded (before loaded()), kept as early's are: only a look-only goal is excused by them. */
+  readonly atLoad: WriteRequest[] = [];
+  /** The address changes a pressed link made to its own address with no page load (a single-page app's route), as page loads of that press. */
+  readonly views: PressNav[] = [];
   private readonly pages: Page[] = [];
   /** The pages as they were given (a Proxy for whichever tab is shown, say): their sockets are kept under that. */
   private readonly given: Page[] = [];
@@ -1626,14 +1694,20 @@ export class WriteWatch {
   add(p: Page): void {
     this.listen(p);
   }
-  /** Requests from now on are action `seq`'s. */
-  begin(seq: number): void {
+  /** The first page has loaded: writes the page sends from now on, before any press, are early ones. */
+  loaded(): void {
+    this.loading = false;
+  }
+  /** Requests from now on are action `seq`'s. `link`: the address of the link it presses, when it presses one. */
+  begin(seq: number, link?: string): void {
     this.seq = seq;
     this.lastSeq = seq;
+    this.link = link;
     if (this.marks.length < 2000) this.marks.push({ seq, at: Date.now() });
   }
   end(): void {
     this.seq = -1;
+    this.link = undefined;
   }
   stop(): void {
     for (const off of this.offs) off();
@@ -2212,8 +2286,45 @@ export function sentNothing(f: PageOnlyFacts): boolean {
 /** A write the server answered and refused: 4xx, 5xx, or an error body (never one that got no answer: a page that moved on cancels its requests). */
 const refusedAnswer = (r: WriteRequest) => r.status !== undefined && Boolean(r.failed);
 const answeredOk = (r: WriteRequest) => !r.failed && r.status !== undefined && r.status >= 200 && r.status < 400;
+/** A write's request as said to the person: "POST /api/favourites", "POST /v1/x on api.example.com". */
+const requestOf = (r: WriteRequest) => `${r.method} ${r.path}${r.host ? ` on ${r.host}` : ""}`;
 /** A write as said to the person: "POST /api/favourites answered status 500". */
-const saidOf = (r: WriteRequest) => `${r.method} ${r.path}${r.host ? ` on ${r.host}` : ""} answered ${r.failed ?? `status ${r.status}`}`;
+const saidOf = (r: WriteRequest) => `${requestOf(r)} answered ${r.failed ?? `status ${r.status}`}`;
+
+/** A GraphQL request's operation ("SaveNote"), from its body's operationName or its query's own name, or nothing. Pure. */
+export function graphqlOperation(body: string): string | undefined {
+  try {
+    const b = JSON.parse(body) as { operationName?: unknown; query?: unknown };
+    if (typeof b.operationName === "string" && b.operationName) return b.operationName;
+    return typeof b.query === "string" ? /^\s*(?:query|mutation|subscription)\s+(\w+)/.exec(b.query)?.[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a write is one the page sent by itself before any press (`own`): the same address and the same request, by
+ * its body (sameWrite, both ways) or its GraphQL operation. Never by the address alone: a save refused at the address
+ * the page reads from (a GraphQL endpoint, a search API) is not the page's own. Bodies not read (a request made by
+ * hand) are taken as the same. Pure.
+ */
+export function pageOwnWrite(r: WriteRequest, own: readonly WriteRequest[]): boolean {
+  return own.some((e) => {
+    if (writeKey(e) !== writeKey(r)) return false;
+    const [a, b] = [writeBody(e), writeBody(r)];
+    if (a === undefined || b === undefined) return true;
+    const [x, y] = [graphqlOperation(a), graphqlOperation(b)];
+    return x || y ? x === y : sameWrite(e, r) && sameWrite(r, e);
+  });
+}
+
+/** What refusedWrite reads: the run's writes, the page loads its presses caused, and the page's own writes before any press. */
+export interface RefusedWrites {
+  list: readonly WriteRequest[];
+  elsewhere: readonly WriteRequest[];
+  navs: readonly PressNav[];
+  early?: readonly WriteRequest[];
+}
 
 /**
  * A write the run's presses sent that the server refused (4xx, 5xx, an error body), whatever the goal's
@@ -2223,31 +2334,66 @@ const saidOf = (r: WriteRequest) => `${r.method} ${r.path}${r.host ? ` on ${r.ho
  *   one to another host, counts only when no other write of the same press (neither analytics nor elsewhere) was answered ok;
  * - never one a later write to the same address answered ok made good (a retry), and only a later write
  *   carrying the same body (sameWrite): an ok write for another item never excuses a refused one;
- * - never the page's own poll or heartbeat: a write to an address the page wrote to before any press, or
+ * - never the page's own poll or heartbeat: the same request the page sent before any press (pageOwnWrite), or
  *   the same request sent 3 times or more that the press itself never sent (every one went after its
  *   action) or that was answered ok too. A write a press sent and the page retried, every try refused, counts;
  * - never one with no answer (a page that moved on cancels its requests), nor a request the page a press
  *   loaded made itself (sent after that page load began); a write the press sent before its page load (the
  *   load came after the write's answer) is the press's own save, and its refusal counts.
- * Pure.
+ * `only`: which refused writes may count at all (refusedOwnWrite's: those the press itself sent). Pure.
  */
-export function refusedWrite(w: { list: readonly WriteRequest[]; elsewhere: readonly WriteRequest[]; navs: readonly PressNav[]; early?: ReadonlySet<string> }): string | undefined {
+export function refusedWrite(w: RefusedWrites, only: (r: WriteRequest) => boolean = () => true): string | undefined {
   const all = [...w.list, ...w.elsewhere];
-  const key = (r: WriteRequest) => `${r.host ?? ""} ${r.method.toUpperCase()} ${r.path}`;
-  const same = (x: WriteRequest, r: WriteRequest) => key(x) === key(r) && sameWrite(x, r) && sameWrite(r, x);
-  const loads = w.navs.filter((n) => !n.viaWrite);
-  // Made by the page a press loaded: sent after that load began (or, when the order wasn't kept, any write of that press).
-  const byNewPage = (r: WriteRequest) => loads.some((n) => n.seq === r.seq && (n.order === undefined || r.order === undefined || n.order < r.order));
+  const same = (x: WriteRequest, r: WriteRequest) => writeKey(x) === writeKey(r) && sameWrite(x, r) && sameWrite(r, x);
   for (const [i, r] of all.entries()) {
-    if (!refusedAnswer(r) || byNewPage(r) || w.early?.has(key(r))) continue;
+    if (!refusedAnswer(r) || !only(r) || byNewPage(r, w.navs) || pageOwnWrite(r, w.early ?? [])) continue;
     const twins = all.filter((x) => same(x, r));
     if (twins.length >= 3 && (twins.every((x) => x.late) || twins.some(answeredOk))) continue;
-    if (all.some((x, j) => j !== i && key(x) === key(r) && sameWrite(x, r) && x.seq >= r.seq && answeredOk(x) && (j > i || x.seq > r.seq))) continue;
+    if (all.some((x, j) => j !== i && writeKey(x) === writeKey(r) && sameWrite(x, r) && x.seq >= r.seq && answeredOk(x) && (j > i || x.seq > r.seq))) continue;
     const plain = !r.analytics && !r.host;
     if (!plain && all.some((x) => x !== r && x.seq === r.seq && !x.analytics && answeredOk(x))) continue;
-    return `a write a press sent was refused: ${saidOf(r)}${r.analytics ? " (it looked like analytics, but it may have been the save)" : ""}`;
+    return `the site refused a change this test sent: ${saidOf(r)}${r.analytics ? " (it looked like analytics, but it may have been the save)" : ""}`;
   }
   return undefined;
+}
+
+/** A write by its host (empty on the site), method and path: how the page's own writes before any press are kept. */
+const writeKey = (r: WriteRequest) => `${r.host ?? ""} ${r.method.toUpperCase()} ${r.path}`;
+/** Made by the page a press loaded: sent after that load began (or, when the order wasn't kept, any write of that press). */
+const byNewPage = (r: WriteRequest, navs: readonly PressNav[]) => navs.some((n) => !n.viaWrite && n.seq === r.seq && (n.order === undefined || r.order === undefined || n.order < r.order));
+
+/** What a look-only goal's run is told of its writes: refusedWrite's, with the first page's own writes and the views pressed links opened. */
+export interface LookWrites extends RefusedWrites {
+  atLoad?: readonly WriteRequest[];
+  views?: readonly PressNav[];
+}
+
+/**
+ * For a goal that only looks (a question, a find, a look-and-check): a write the run's own press sent while it acted
+ * that the server refused, by refusedWrite's rules. Never a beacon, one sent after the press was over, the same request
+ * the page sent by itself as it loaded or before any press (pageOwnWrite), nor one sent after the press's link opened a
+ * new page or view (that page's own). What to say, or undefined. Pure.
+ */
+export function refusedOwnWrite(w: LookWrites): string | undefined {
+  return refusedWrite({ list: w.list, elsewhere: w.elsewhere, navs: [...w.navs, ...(w.views ?? [])], early: [...(w.early ?? []), ...(w.atLoad ?? [])] }, (r) => !r.late && !r.beacon);
+}
+
+/**
+ * The note for a look-only goal's run when the site refused a request the run's own press didn't send (refusedOwnWrite
+ * found none): the first refused one that isn't plainly analytics nor made good by a later same write, and when it went:
+ * after the test's click opened a new page or was over, as a beacon, or the same request the page sent by itself.
+ * No note when none of those says why. It never changes the verdict. Pure.
+ */
+export function backgroundRefusal(w: LookWrites): string | undefined {
+  const all = [...w.list, ...w.elsewhere];
+  const madeGood = (r: WriteRequest, i: number) => all.some((x, j) => j > i && writeKey(x) === writeKey(r) && sameWrite(x, r) && answeredOk(x));
+  const at = all.findIndex((x, i) => refusedAnswer(x) && !x.analytics && !madeGood(x, i));
+  const r = all[at];
+  if (!r) return undefined;
+  const loads = [...w.navs, ...(w.views ?? [])];
+  const own = [...(w.early ?? []), ...(w.atLoad ?? [])];
+  const when = byNewPage(r, loads) ? "after the test's click opened a new page" : r.late ? "after the test's click was over" : r.beacon ? "as a beacon" : pageOwnWrite(r, own) ? "the same as one the page sends by itself" : undefined;
+  return when ? `the page's own request ${requestOf(r)} was refused (${r.failed}) ${when}; the goal only looks, so this doesn't change the verdict` : undefined;
 }
 
 export { CHANGES_RECORD, changesRecord, saysKeep };

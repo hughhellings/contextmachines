@@ -4,7 +4,7 @@
 // brain, no AI, no network.
 //   node --test cli/access.test.ts
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ import { AccountConfigError, accountResolver, clerkFapiHost, fileStore, headerNa
 import { startAuthSite, type AuthSite } from "./bench/auth-site.ts";
 import { AUTH_TASKS, runAuthTask, type BrainFor } from "./bench/auth-bench.ts";
 import { codeFix, ensureSession, keepOnly, signInByHand, withoutProviders, type SessionNeed } from "./signin.ts";
+import { assertMode } from "./bench/modes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const temp = (p = "cm-access-") => mkdtempSync(join(tmpdir(), p));
@@ -402,7 +403,7 @@ describe("sign-in providers", () => {
     assert.equal(saved.origins.filter((o) => o.origin.includes(provider.host)).length, 0, "no provider storage is kept");
     assert.ok(saved.cookies.some((c) => c.name === "sid"), "the app's own session is kept");
     assert.ok(done.dropped.cookies >= 1 && done.dropped.origins >= 1, JSON.stringify(done.dropped));
-    assert.equal(statSync(done.path).mode & 0o777, 0o600);
+    assertMode(done.path, 0o600);
     // It works: a page of the app opens signed in.
     const ctx = await browser.newContext({ storageState: done.path });
     const page = await ctx.newPage();

@@ -49,12 +49,13 @@ import { deepText } from "./shadow.ts";
 import { brokenToken } from "./defects.ts";
 import { controlOnlyDownload, nameHoldsControl, namesControl, type DownloadControl } from "./intent.ts";
 import { ITEM_NOUN, type GoalCard, type GoalOutcome } from "./goalspec-types.ts";
+import { optionChosen } from "./check.ts";
 import { ancestors, descendants, parseTree, REGION_WORDS, shownLines, type THeading, type TNode, type TreeRead, unshownLines } from "./treeread.ts";
 
 /** Where the place (or a reach's target) stands on the page: found, plainly another item (`other`), or neither. */
 export interface PlaceFact {
   found: boolean;
-  how?: "heading" | "title" | "item" | "control" | "tab" | "anchor";
+  how?: "heading" | "title" | "item" | "control" | "tab" | "anchor" | "lead";
   /**
    * Found by the section the address's #fragment points to (how "anchor"): that section's heading, as written. The
    * heading must be shown, outside side regions, the banner and region labels, and name the place; the outcome is
@@ -128,6 +129,8 @@ export interface OutcomeFacts {
   items?: string[];
   /** state: the states of the controls named like the target (checked, unchecked, selected, pressed, expanded, collapsed, disabled, enabled). */
   states?: string[];
+  /** state "selected": whether the option the target names is the chosen one on the whole page, by check.ts optionChosen (leading-words names, every one chosen, no stateless lookalike, in a set of options). Absent: not read. */
+  chosen?: { ok: boolean; found: string; unsure?: true };
   /** count: each item's own tick box, parallel to items: "checked", "unchecked", or "" (none, or more than one). */
   ticks?: string[];
   /** count: the numbers the page shows right beside the target's words ("2 items left" for "items left"), as written. */
@@ -160,6 +163,8 @@ export interface PageSeen {
   doc?: string;
   /** The address's #fragment, as the page reads it (location.hash). */
   hash?: string;
+  /** A guide's run read it (pageFacts' `lead`): only then may a site-name heading find the place by its lead (leadName). */
+  lead?: true;
 }
 
 export interface PageFacts {
@@ -216,9 +221,10 @@ interface OutcomeArg {
 
 /**
  * Read in the page, for each outcome: its place, its scope and what it shows there. Self-contained (it runs
- * in the browser). Hidden text is never read (innerText, visibility); form fields' own values aren't page text.
+ * in the browser), but for leadHolds, which a guide's run (`lead`) needs in front of it (readCardFacts, PAGE_FACTS).
+ * Hidden text is never read (innerText, visibility); form fields' own values aren't page text.
  */
-export function pageFacts(arg: { outcomes: OutcomeArg[]; structural: string[]; /** ITEM_NOUNS: generic item words. */ itemNouns?: string[]; kinds?: string[]; grammar?: string[]; shared?: string[]; english?: boolean; regionWords?: string[]; /** The side words as alternations (tally.ts LEFT_ALTS, DONE_ALTS), for a count read by its side. */ sideWords?: { left: string; done: string } }): PageFacts {
+export function pageFacts(arg: { outcomes: OutcomeArg[]; structural: string[]; /** ITEM_NOUNS: generic item words. */ itemNouns?: string[]; kinds?: string[]; grammar?: string[]; shared?: string[]; english?: boolean; regionWords?: string[]; /** LEAD_NEGATIONS: words that say a page isn't there or holds nothing (leadIn). */ negations?: string[]; /** A guide's run: a site-name heading may find the place by the leading heading and the title (leadIn). Never in a test run. */ lead?: boolean; /** The side words as alternations (tally.ts LEFT_ALTS, DONE_ALTS), for a count read by its side. */ sideWords?: { left: string; done: string } }): PageFacts {
   /** One space, plain quotes, case kept (a value: "NaN" is the site's bug). */
   const keep = (s: string | null | undefined) =>
     (s ?? "")
@@ -339,6 +345,21 @@ export function pageFacts(arg: { outcomes: OutcomeArg[]; structural: string[]; /
       const pw = nameWords(part);
       return pw.length > 0 && pw.some((w) => hw.includes(w)) && pw.every((w) => want.includes(w) || hw.includes(w)) && !want.every((w) => pw.includes(w)) && want.every((w) => hw.includes(w) || pw.includes(w)) && !swapped(pw);
     });
+  };
+  /** leadName, read in the page: the same guards, then the one rule both run (leadHolds, put in front of pageFacts by readCardFacts). Only in a guide's run (`lead`). */
+  const leadIn = (heading: string, item: string, title: string, want: string[]): boolean => {
+    if (!arg.lead) return false;
+    const squash = (s: string) => norm(s).replace(/[^\p{L}\p{N}]+/gu, "");
+    const isSite = (part: string) => {
+      const c = squash(part);
+      return c.length > 0 && siteNames.map(squash).some((s) => s.length >= 3 && s.includes(c));
+    };
+    if (want.length < 2 || !item.trim() || matchName(heading, want) !== "sibling" || !isSite(heading)) return false;
+    const im = matchName(item, want, siteWords);
+    if (im === "compound" || im === "sibling") return false;
+    const parts = (s: string) => s.split(/\s+[-–—|·:]\s+|[|·—–:()[\]]/u).map((x) => x.trim()).filter(Boolean);
+    const part = (x: string) => ({ words: nameWords(x), match: matchName(x, want, siteWords) });
+    return leadHolds({ raw: [heading, item, title].flatMap(rawWords), want, heading: nameWords(heading), item: parts(item).map(part), title: parts(title).filter((x) => !isSite(x)).map(part), negations: arg.negations ?? [] });
   };
   const MAIN = document.querySelector("main, [role=main]");
   const REGION = new Set(arg.regionWords ?? []);
@@ -570,6 +591,8 @@ export function pageFacts(arg: { outcomes: OutcomeArg[]; structural: string[]; /
     // A banner h1 reading as another item (against) rules both out: it only ever lowers.
     const byTab = tabs && h1Find.length === 1 && !against.length && byFind[0]!.m === "sibling" ? tabIn(text(byFind[0]!.h), want) : undefined;
     if (byTab) return { fact: { found: true, how: "tab", tab: byTab.tab, ...base }, root: byTab.root };
+    // A main heading that is only the site's own name: the place named across it, the leading heading and the title (leadName).
+    if (h1Find.length === 1 && !against.length && byFind[0]!.m === "sibling" && itemHead && !itemPastLabel && leadIn(text(byFind[0]!.h), text(itemHead), document.title, want)) return { fact: { found: true, how: "lead", ...base }, root: (itemHead.closest("article, main, [role=main]") ?? MAIN ?? document.body) as Element };
     if (byFind.some((x) => x.m) || against.length) return { fact: { found: false, ...(split ? { split: true as const } : {}), ...base, ...foreignFact() } };
     // The one selected tab of a tablist named exactly as the place, with its own visible panel in the page's own
     // part: the place is that tab ("open Billing" with the Billing tab selected). A selected class alone never
@@ -936,6 +959,8 @@ export function pageFacts(arg: { outcomes: OutcomeArg[]; structural: string[]; /
         else if (el.getAttribute("aria-selected") === "false") aria.add("not selected");
       }
       if (el.getAttribute("aria-pressed") === "true") out.push("pressed");
+      // A toggle button that says it is off: never one chosen (outcomeState's "selected").
+      if (el.getAttribute("aria-pressed") === "false") out.push("not pressed");
       if (el.getAttribute("aria-expanded") === "true") out.push("expanded");
       if (el.getAttribute("aria-expanded") === "false") out.push("collapsed");
       out.push((el as HTMLInputElement).disabled || el.getAttribute("aria-disabled") === "true" ? "disabled" : "enabled");
@@ -1051,7 +1076,7 @@ export function pageFacts(arg: { outcomes: OutcomeArg[]; structural: string[]; /
   let doc = 2166136261;
   for (const ch of `${location.origin}${location.pathname}${location.search}`) doc = Math.imul(doc ^ ch.charCodeAt(0), 16777619);
   const seenAnchor = anchor ? { anchor: { fragment: anchor.fragment, words: anchor.words, ordinal: anchor.ordinal, count: anchor.count, isTitle: anchor.isTitle } } : {};
-  return { outcomes, page: { title: keep(document.title), lang: LANG, sites: siteNames, siteWords, address: addressRaw, path: pathPart, current, ...seenAnchor, doc: (doc >>> 0).toString(36), hash: location.hash } };
+  return { outcomes, page: { title: keep(document.title), lang: LANG, sites: siteNames, siteWords, address: addressRaw, path: pathPart, current, ...seenAnchor, doc: (doc >>> 0).toString(36), hash: location.hash, ...(arg.lead ? { lead: true as const } : {}) } };
 }
 
 /** What anchorFacts reads names by: the region words, and the grammar and kind words a name leaves out. */
@@ -1304,12 +1329,7 @@ export function tabSplit(heading: string, tab: string, place: string): boolean {
 export function splitName(heading: string, title: string, place: string, sites: readonly string[]): boolean {
   const want = nameWordsOf(place);
   if (!want.length || nameMatch(heading, place) !== "sibling") return false;
-  const squash = (s: string) => normWords(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const names = sites.map(squash).filter((s) => s.length >= 3);
-  const isSite = (part: string) => {
-    const c = squash(part);
-    return c.length > 0 && names.some((s) => s.includes(c));
-  };
+  const isSite = (part: string) => siteNamePart(part, sites);
   const hw = nameWordsOf(heading);
   // A number of the heading's own (outside the place) names one item of many: another release, another size.
   if (hw.some((w) => !want.includes(w) && /\p{N}/u.test(w))) return false;
@@ -1329,6 +1349,82 @@ export function splitName(heading: string, title: string, place: string, sites: 
     if (isSite(part)) return false;
     const pw = nameWordsOf(part);
     return pw.length > 0 && pw.some((w) => hw.includes(w)) && pw.every((w) => want.includes(w) || hw.includes(w)) && !want.every((w) => pw.includes(w)) && want.every((w) => hw.includes(w) || pw.includes(w)) && !swapped(pw);
+  });
+}
+/** Whether a name (a title part, a heading) is only the site's own name: its host or og:site_name, squashed, holds it ("Quotes to Scrape" on quotes.toscrape.com). Pure. */
+function siteNamePart(part: string, sites: readonly string[]): boolean {
+  const squash = (s: string) => normWords(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const c = squash(part);
+  return c.length > 0 && sites.map(squash).some((s) => s.length >= 3 && s.includes(c));
+}
+/**
+ * Words that say a page isn't there or holds nothing ("Page not found", "No quotes tagged love", "Page missing",
+ * "Oops", "This tag no longer exists", "Unknown tag", "Link expired"): such a heading or title never names an item.
+ * Read stemmed (leadHolds): "removal", "removed" and "removes" alike.
+ */
+export const LEAD_NEGATIONS = ["no", "not", "none", "nothing", "without", "isnt", "doesnt", "cant", "cannot", "couldnt", "404", "410", "missing", "unavailable", "removed", "removal", "deleted", "error", "oops", "gone", "unknown", "invalid", "expired", "archived", "deprecated"];
+/** One part of a lead (leadHolds): a part of the leading heading or of the title, its name words and how it names the place (nameMatch). */
+export type LeadPart = { words: string[]; match?: NameMatch };
+/**
+ * leadName's rule over words already read. Self-contained: leadName runs it in Node and pageFacts' leadIn in the
+ * page (readCardFacts puts its source in front of pageFacts), so the two copies apply one rule. `raw`: every word of
+ * the headings and the title as written; `heading`, `want`: the site-name heading's and the place's name words;
+ * `item`, `title`: the leading heading's parts and the title's parts that aren't the site's name. Never when a word
+ * says the page isn't there (`negations`, compared stemmed: plural, -ed, -al, -ing, a last "e"); when a heading or
+ * the title has a number of its own; when a part reads as another item (a compound, a sibling) or adds a name word
+ * the place and the site's name don't give (a title part may also take the leading heading's). Every place word
+ * shows across the three (a doubled last letter alike: "tagged", "tag"), and the leading heading gives one the
+ * site's name lacks.
+ */
+export function leadHolds(a: { raw: string[]; want: string[]; heading: string[]; item: LeadPart[]; title: LeadPart[]; negations: readonly string[] }): boolean {
+  const stem = (w: string) => {
+    let s = w;
+    for (const suf of ["ations", "ation", "ings", "ing", "ed", "als", "al", "s"])
+      if (s.length - suf.length >= 3 && s.endsWith(suf) && !(suf === "s" && s.endsWith("ss"))) {
+        s = s.slice(0, -suf.length);
+        break;
+      }
+    return s.length >= 5 && s.endsWith("e") ? s.slice(0, -1) : s;
+  };
+  const neg = new Set(a.negations.map(stem));
+  if (a.raw.some((w) => neg.has(stem(w)))) return false;
+  const same = (x: string, y: string) => x === y || (x.length === y.length + 1 && x.startsWith(y) && x.at(-1) === x.at(-2)) || (y.length === x.length + 1 && y.startsWith(x) && y.at(-1) === y.at(-2));
+  const iw = a.item.flatMap((p) => p.words);
+  const tw = a.title.flatMap((p) => p.words);
+  if (!iw.length) return false;
+  // A number of their own (outside the place's) in a heading or the title: another release, another version.
+  if ([...a.heading, ...iw, ...tw].some((w) => /\p{N}/u.test(w) && !a.want.includes(w))) return false;
+  // A part naming another item, or a name word neither the place nor a heading gives: another tag, another package.
+  const other = (parts: LeadPart[], given: string[]) => parts.some((p) => p.match === "compound" || p.match === "sibling" || p.words.some((w) => !given.some((g) => same(w, g))));
+  if (other(a.item, [...a.want, ...a.heading]) || other(a.title, [...a.want, ...iw, ...a.heading])) return false;
+  const pool = [...a.heading, ...iw, ...tw];
+  return a.want.every((w) => pool.some((p) => same(w, p))) && a.want.some((w) => iw.some((p) => same(w, p)) && !a.heading.some((p) => same(w, p)));
+}
+/** A name's parts between separators, as nameMatch splits them ("Viewing tag: kindness" is "Viewing tag" and "kindness"). */
+const leadParts = (s: string) => s.split(/\s+[-–—|·:]\s+|[|·—–:()[\]]/u).map((x) => x.trim()).filter(Boolean);
+/**
+ * Whether the page names the place across its title, its main heading and its leading heading, when the one main
+ * heading is only the site's own name and reads as a sibling of the place by a word the two share ("Quotes to
+ * Scrape" for "quotes tagged love" on quotes.toscrape.com): the site's name says nothing about which item the page
+ * is, so the leading heading (the main item's own heading, PlaceFact.item) and the title's parts that aren't the
+ * site's name are read with it, by leadHolds. The leading heading as a whole names no other item (nameMatch with the
+ * site's words). A main heading that names anything but the site is read as before (another item). Only a guide's
+ * run reads it (pageFacts' `lead`, PageSeen.lead); a test run reads the page as before. Pure; pageFacts reads the
+ * page by the same rule (its leadIn).
+ */
+export function leadName(heading: string, item: string, title: string, place: string, sites: readonly string[], siteWords: readonly string[] = []): boolean {
+  const want = nameWordsOf(place);
+  if (want.length < 2 || !item.trim() || nameMatch(heading, place) !== "sibling" || !siteNamePart(heading, sites)) return false;
+  const im = nameMatch(item, place, siteWords);
+  if (im === "compound" || im === "sibling") return false;
+  const part = (x: string): LeadPart => ({ words: nameWordsOf(x), match: nameMatch(x, place, siteWords) });
+  return leadHolds({
+    raw: [heading, item, title].flatMap(nameRaw),
+    want,
+    heading: nameWordsOf(heading),
+    item: leadParts(item).map(part),
+    title: leadParts(title).filter((x) => !siteNamePart(x, sites)).map(part),
+    negations: LEAD_NEGATIONS,
   });
 }
 /** A place not found: the name the page's main heading (or, under a site-name heading, the main item's own heading) shows for another item, or nothing (not known). Pure. */
@@ -1726,7 +1822,13 @@ function outcomeOn(o: GoalOutcome, f: OutcomeFacts | undefined, card: Pick<GoalC
       if (!known.includes(want)) return { held: undefined, why: `the state ${quote(o.value ?? "")} can't be measured` };
       const states = f.states ?? [];
       if (!states.length) return { held: undefined, why: `no control named ${quote(o.target)} was found to read its state` };
-      return states.includes(want) ? { held: true, why: `${quote(o.target)} is ${want}` } : { held: false, why: `${quote(o.target)} is ${states.join(", ")}, not ${want}` };
+      if (states.includes(want)) return { held: true, why: `${quote(o.target)} is ${want}` };
+      // An option drawn as a toggle button or a radio: pressed or ticked shows it chosen only when the page-wide
+      // reading (optionChosen) agrees; a lookalike with no state, or one standing alone, leaves it unmeasured.
+      const by = want === "selected" ? chosenBy(states) : undefined;
+      if (by && f.chosen?.ok) return { held: true, why: `${quote(o.target)} is ${by}, which shows it selected` };
+      if (by && f.chosen?.unsure) return { held: undefined, why: f.chosen.found };
+      return { held: false, why: `${quote(o.target)} is ${states.join(", ")}, not ${want}${by && f.chosen ? ` (${f.chosen.found})` : ""}` };
     }
   }
   return { held: undefined, why: "this kind of outcome can't be measured" };
@@ -2096,6 +2198,8 @@ function treeNameOn(t: TreeRead, name: string, tabs: boolean, pg: PageSeen, engl
     const panel = fits.length === 1 ? panelOf(fits[0]!) : undefined;
     if (panel) return { fact: { found: true, how: "tab", tab: fits[0]!.name, ...base }, roots: [panel.i] };
   }
+  // A main heading that is only the site's own name: the place named across it, the leading heading and the title (leadName).
+  if (pg.lead && h1Find.length === 1 && !against.length && byH1[0]!.m === "sibling" && itemHead && !itemPastLabel && leadName(byH1[0]!.h.name, itemHead.name, pg.title || t.title, name, pg.sites, pg.siteWords)) return { fact: { found: true, how: "lead", ...base }, roots: rootOf(itemHead.i) };
   if (byH1.some((x) => x.m) || against.length) return notFound(split ? { split: true } : {});
   // A place only (never a reach: an in-page tab widget is no page reached), held only unmeasured (tabOnly), and
   // never over the main item's own heading naming another item (otherItem reads it so).
@@ -2189,6 +2293,18 @@ function treeSection(N: readonly TNode[], roots: number[], side: boolean, words:
   }
   const region = order.find((k) => ["region", "group", "form", "table", "list", "grid"].includes(N[k]!.role) && allWords(N[k]!.name, words));
   return region === undefined ? undefined : shownLines(N, [region], { side });
+}
+
+/**
+ * An option "selected" drawn as a toggle button or a radio: the state that shows it chosen (pressed, or checked)
+ * when no control named like the target says it is off ("not pressed", "unchecked", "not selected"), else
+ * nothing. So a pressed "Yearly" filter never stands for the billing switch's unpressed "Yearly". It holds the
+ * card only with the page-wide reading (OutcomeFacts.chosen): these states come from controls holding the
+ * target's words anywhere ("Pay yearly"), and a link or plain box drawn as the option says no state at all. Pure.
+ */
+export function chosenBy(states: readonly string[]): "pressed" | "checked" | undefined {
+  if (states.some((s) => s === "not pressed" || s === "unchecked" || s === "not selected")) return undefined;
+  return states.includes("pressed") ? "pressed" : states.includes("checked") ? "checked" : undefined;
 }
 
 /**
@@ -2316,6 +2432,9 @@ function treeState(o: GoalOutcome, f: PageFacts | undefined, i: number, card: Pi
   return outcomeState(o, { ...f.outcomes[i]!, ...t }, card, extra);
 }
 
+/** pageFacts with leadHolds in front of it: what readCardFacts runs in the page (leadIn calls leadHolds). */
+const PAGE_FACTS = new Function("arg", `${leadHolds.toString()} return (${pageFacts.toString()})(arg);`) as typeof pageFacts;
+
 /** The goal is written in English (its own grammar words): only then may a page in another language be read as the place translated (PlaceFact.foreign). */
 const ENGLISH_GOAL = /(?:^|[^\p{L}])(?:the|and|of|to|is|are|check|open|that|with|page|shows?)(?:$|[^\p{L}])/iu;
 
@@ -2324,7 +2443,7 @@ const ENGLISH_GOAL = /(?:^|[^\p{L}])(?:the|and|of|to|is|are|check|open|that|with
  * the accessibility tree's (treeOutcome) of the same moment. `yaml`: a snapshot (ariaSnapshot ai mode) already taken
  * at this moment, read instead of taking another; otherwise one snapshot is taken. A failed one is `tree.ok: false`.
  */
-export async function readCardFacts(page: Page, card: GoalCard, o: { yaml?: string } = {}): Promise<PageFacts | undefined> {
+export async function readCardFacts(page: Page, card: GoalCard, o: { yaml?: string; /** A guide's run (RunOptions.guide): pageFacts' `lead`. */ guide?: boolean } = {}): Promise<PageFacts | undefined> {
   if (!readOutcomes(card).length) return undefined;
   const arg = {
     outcomes: readOutcomes(card).map((o) => {
@@ -2341,9 +2460,15 @@ export async function readCardFacts(page: Page, card: GoalCard, o: { yaml?: stri
     english: ENGLISH_GOAL.test(card.goal ?? ""),
     // treeread.ts's region words: the DOM's region labels (labelsSide) must be the tree's (labelsRegion).
     regionWords: REGION_WORDS,
+    negations: LEAD_NEGATIONS,
+    ...(o.guide ? { lead: true } : {}),
   };
-  const dom = await page.evaluate(pageFacts, arg).catch(() => undefined);
+  const dom = await page.evaluate(PAGE_FACTS, arg).catch(() => undefined);
   if (!dom) return undefined;
+  // An option asked "selected": read on the whole page too, as the step check reads it (optionChosen).
+  for (const [i, a] of arg.outcomes.entries()) if (asksSelected(readOutcomes(card)[i]!) && dom.outcomes[i]) {
+    dom.outcomes[i]!.chosen = (await optionChosen(page, a.target).catch(() => ({ ok: false, unsure: true as const, found: `the controls named ${quote(a.target)} couldn't be read` }))) ?? { ok: false, found: `no control named ${quote(a.target)} shows as an option` };
+  }
   const yaml = o.yaml ?? (await page.ariaSnapshot({ mode: "ai", timeout: 5000 }).catch(() => ""));
   const facts = withTree(dom, yaml, arg.outcomes, arg.english, page.url());
   const contrary = textContraries(facts, arg.outcomes);
@@ -2422,6 +2547,9 @@ export function withTree(dom: PageFacts, yaml: string, outcomes: readonly Outcom
   if (!read.ok) return { ...dom, tree: { ok: false, why: read.why ?? "no snapshot", outcomes: [] } };
   return { ...dom, tree: { ok: true, outcomes: outcomes.map((a) => treeOutcome(read, a, pg, english)) } };
 }
+/** A state outcome asking that an option is the chosen one ("Yearly option" selected). */
+const asksSelected = (o: GoalOutcome): boolean => o.kind === "state" && (STATE_WORD[normWords(o.value ?? "")] ?? normWords(o.value ?? "")) === "selected";
+
 /** A control's name without its kind word ("Notifications switch" is the control "Notifications"). */
 const stateTarget = (t: string) => {
   const words = t.split(/\s+/);
@@ -2511,13 +2639,16 @@ export class OutcomeWatch {
   actionsDone = 0;
   private started = false;
   readonly card: GoalCard;
-  constructor(card: GoalCard) {
+  /** A guide's run (RunOptions.guide): readCardFacts' `guide`. */
+  private readonly guide: boolean;
+  constructor(card: GoalCard, o: { guide?: boolean } = {}) {
     this.card = card;
+    this.guide = o.guide === true;
   }
   async atStart(page: Page): Promise<void> {
     if (this.started) return;
     this.started = true;
-    this.start = await readCardFacts(page, this.card);
+    this.start = await readCardFacts(page, this.card, { guide: this.guide });
   }
   /** The page read right after the last action that worked, kept for the next before() while the page stays as it was. */
   private lastAfter: { facts: PageFacts; url: string; at: number; sig: string } | undefined;
@@ -2539,7 +2670,7 @@ export class OutcomeWatch {
         return last.facts;
       }
     }
-    return readCardFacts(page, this.card);
+    return readCardFacts(page, this.card, { guide: this.guide });
   }
   /** The action read before worked: it is now the run's last successful action (the page after it read once it settled). */
   async did(seen: PageFacts | undefined, page?: Page): Promise<void> {
@@ -2551,7 +2682,7 @@ export class OutcomeWatch {
       return;
     }
     const sigBefore = await page.evaluate(watchSig).catch(() => undefined);
-    this.afterLast = await readCardFacts(page, this.card);
+    this.afterLast = await readCardFacts(page, this.card, { guide: this.guide });
     const sigAfter = await page.evaluate(watchSig).catch(() => undefined);
     // Kept only when the page didn't change while it was read: then the reading is of one moment.
     if (this.afterLast && sigBefore !== undefined && sigBefore === sigAfter) this.lastAfter = { facts: this.afterLast, url: page.url(), at: Date.now(), sig: sigAfter };
@@ -2564,11 +2695,11 @@ export class OutcomeWatch {
   async gate(page: Page, o: Omit<GateInput, "card" | "end" | "start" | "beforeLast" | "afterLast" | "actionsDone">): Promise<CardGate> {
     const at = (end: PageFacts | undefined) => cardGate({ card: this.card, end, start: this.start, beforeLast: this.beforeLast, afterLast: this.afterLast, actionsDone: this.actionsDone, ...o, write: o.write || this.card.effect === "write" });
     const s1 = await page.evaluate(shapeSig).catch(() => undefined);
-    const g1 = at(await readCardFacts(page, this.card));
+    const g1 = at(await readCardFacts(page, this.card, { guide: this.guide }));
     const s2 = await page.evaluate(shapeSig).catch(() => undefined);
     if (s1 !== undefined && s1 === s2) return g1;
     await page.waitForTimeout(SETTLE_MS).catch(() => {});
-    return steadyGate(g1, at(await readCardFacts(page, this.card)));
+    return steadyGate(g1, at(await readCardFacts(page, this.card, { guide: this.guide })));
   }
 }
 

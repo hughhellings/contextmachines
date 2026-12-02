@@ -1,5 +1,5 @@
-// The terminal's own words: a step the run sends again is one "changed" line, never printed twice; the
-// AI's note after a FAIL is cut at its own bracket and said plainly; the 404 start page, a site that
+// The terminal's own words: a step the run sends again is shown once, as it ended; the AI's note after a
+// FAIL is cut at its own bracket and said plainly; the 404 start page, a site that
 // didn't answer, the planner's back-and-forth; long goals never share a saved test's file.
 //   node --test cli/terminal-words.test.ts
 import assert from "node:assert/strict";
@@ -9,38 +9,31 @@ import { basename, join } from "node:path";
 import { describe, it } from "node:test";
 import { labelOf } from "../packages/scanner/src/tester/act.ts";
 import { savedPathFor, slugOf } from "../packages/scanner/src/tester/cache.ts";
-import type { StepResult } from "../packages/scanner/src/tester/types.ts";
+import type { StepResult, TestResult } from "../packages/scanner/src/tester/types.ts";
+import { plainNote, trailingNote } from "./result-view.ts";
+import { sectionLines, testLines } from "./run-tree.ts";
 import { colors } from "./term.ts";
-import { couldNotHint, phaseWords, startWarningWords, StepEnds, stepNotes, trailingNote, plainNote } from "./test-command.ts";
+import { couldNotHint, phaseWords, startWarningWords } from "./test-command.ts";
 
 const c = colors(false);
 const step = (s: Partial<StepResult>): StepResult => ({ n: 3, title: "Check items left count", intent: "i", check: { kind: "text_visible", text: "x" }, verdict: "passed", actions: [], ms: 2000, at: 0, ...s }) as StepResult;
 
+/** A run of one step, as the tree and its section read it. */
+const ran = (st: StepResult): TestResult => ({ goal: "count the items left", url: "http://localhost:1/", verdict: st.verdict === "passed" ? "pass" : st.verdict === "failed" ? "fail" : "not_sure", steps: [st], passed: st.verdict === "passed" ? 1 : 0, ms: 2000, startedAt: new Date(0).toISOString(), actions: 0, friction: [] });
+
 describe("a step's end sent again", () => {
-  it("is printed whole once; the same again says nothing; a new verdict is one changed line", () => {
-    const ends = new StepEnds();
-    assert.equal(ends.again(step({}), c), undefined);
-    assert.deepEqual(ends.again(step({}), c), []);
-    const changed = ends.again(step({ verdict: "failed", reason: "the list says 2 items left" }), c)!;
-    assert.equal(changed.length, 1, "a relabel is one line: its reason is said once, in the box");
-    assert.match(changed[0]!, /↳ step 3 changed to FAIL/);
-    assert.ok(!changed.some((l) => /Check items left count/.test(l)), "the step's row isn't printed again");
+  it("is shown once, as it ended: the tree prints when the test ends, never a step twice", () => {
+    const lines = testLines({ name: "count the items left", host: "localhost:1", result: ran(step({ verdict: "failed", reason: "the list says 2 items left" })) }, c, 100, { steps: true });
+    assert.equal(lines.filter((l) => /Check items left count|check /.test(l) && /✗/.test(l)).length, 1);
+    assert.ok(!lines.some((l) => /changed to/.test(l)), "no line about what it was before");
   });
 
-  it("a judged pass relabelled NOT SURE at the end prints only the changed line: no reason, evidence, weak note or fill", () => {
-    const ends = new StepEnds();
-    assert.equal(ends.again(step({ judged: { by: "check", reason: "the total looks right", image: false } }), c), undefined);
-    const relabel = ends.again(step({ verdict: "not_sure", reason: "the goal judge wasn't sure the total was saved", weak: "it held before", fill: { shown: 9, filled: 9, empty: [] }, evidence: { expected: "the page shows 12", found: "11" } }), c)!;
-    assert.deepEqual(relabel.map((l) => l.trim()), ["↳ step 3 changed to NOT SURE"]);
-    // Sent again unchanged: nothing.
-    assert.deepEqual(ends.again(step({ verdict: "not_sure", reason: "another reason", evidence: { expected: "x", found: "y" } }), c), []);
-  });
-
-  it("a step that runs again (a new start) is printed whole again", () => {
-    const ends = new StepEnds();
-    ends.again(step({}), c);
-    ends.began(3);
-    assert.equal(ends.again(step({}), c), undefined);
+  it("a judged pass relabelled NOT SURE at the end is shown NOT SURE only, its reason in its section", () => {
+    const r = ran(step({ verdict: "not_sure", reason: "the goal judge wasn't sure the total was saved", weak: "it held before", fill: { shown: 9, filled: 9, empty: [] }, evidence: { expected: "the page shows 12", found: "11" } }));
+    const lines = testLines({ name: "count the items left", host: "localhost:1", result: r }, c, 100, { steps: true });
+    assert.match(lines[0]!, /^ {3}\? count the items left/);
+    assert.ok(!lines.some((l) => /✓/.test(l)), "never shown as the pass it was first");
+    assert.match(sectionLines([{ name: "count the items left", host: "localhost:1", result: r }], c, 100, { shown: (p) => p }).join("\n"), /expected: the page shows 12/);
   });
 });
 
@@ -53,10 +46,11 @@ describe("the note under a FAIL", () => {
   });
 
   it("has no element numbers or page markup, and a FAIL's note says what the tester saw", () => {
-    const lines = stepNotes(step({ verdict: "failed", reason, evidence: { expected: "2 enabled", found: "1" } }), c).join("\n");
+    const r = ran(step({ verdict: "failed", reason, evidence: { expected: "2 enabled", found: "1" } }));
+    const lines = sectionLines([{ name: "count the items left", host: "localhost:1", result: r }], c, 1000, { shown: (p) => p }).join("\n");
     assert.doesNotMatch(lines, /\(usable\) \(the AI/);
     assert.doesNotMatch(lines, /\be1[58]\b|\[disabled\]/);
-    assert.match(lines, /\(what the tester saw: The open menu has two top-level items: "Disabled" \(marked disabled\) and "Enabled"\.\)/);
+    assert.match(lines, /the tester saw: The open menu has two top-level items: "Disabled" \(marked disabled\) and "Enabled"/);
     assert.equal(plainNote("the step's pass condition is not met"), "the step's check is not met");
   });
 });

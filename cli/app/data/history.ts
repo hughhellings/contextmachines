@@ -11,6 +11,7 @@
  */
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import { blockPageNext, isBlockPageName } from "../../../packages/scanner/src/tester/botwall.ts";
 import { withoutSecrets } from "../../../packages/scanner/src/tester/cache.ts";
 import type { A11yResult, AppLogEntry, AppVerdict, BlockedGroup, EnvId, HandOverRecord, PlanStep, ProjectId, ProtectionFinding, Rating, RunRecord, RunSource, RunStatus, RunSummary, TestId, TestResult } from "../contracts.ts";
 import { outDirOf, type AppStore } from "./projects.ts";
@@ -91,6 +92,8 @@ export function blockedFix(r: Pick<TestResult, "botWall" | "code" | "steps" | "s
   }
   switch (group) {
     case "bot_wall":
+      // A block page at the start is said as one (botwall.ts blockPageWords), never as a check to turn off.
+      if (isBlockPageName(r.botWall)) return blockPageNext();
       return `Context Machines never gets past a bot check or captcha. Turn it off for testing on ${host} (a staging address, or an allow-list for the tester), or test a copy of the site without it, then run it again.`;
     case "safety_gate":
       return `The tester stops before buying, paying, posting, sending or deleting for real. If ${host} is your own test copy, mark it yours (npx contextmachines accounts mine ${host}); for a payment, use the provider's test mode with --pay. Otherwise end the goal before that step.`;

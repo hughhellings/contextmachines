@@ -13,6 +13,7 @@
  * test (cli/botwall.test.ts) fails if evasion of any kind is added to the tester.
  */
 import type { Page } from "playwright";
+import { isLocalHost } from "./inbox.ts";
 import { CouldNotRun } from "./types.ts";
 
 /** How long, in all, a run waits for a bot check to clear by itself. Never input, only time. */
@@ -47,12 +48,252 @@ export class BotWalled extends CouldNotRun {
   readonly check: string;
   /** A photo of the wall (JPEG), when one could be taken. */
   readonly shot?: Buffer;
-  constructor(host: string, check: string, shot?: Buffer) {
-    super(botWallWords(host, check));
+  /** The start page was a block page that answered this status (startBlock), not a check: the message says so. */
+  readonly blockPage?: number;
+  constructor(host: string, check: string, shot?: Buffer, blockPage?: number) {
+    super(blockPage ? blockPageWords(host, blockPage) : botWallWords(host, check));
     this.host = host;
     this.check = check;
     if (shot) this.shot = shot;
+    if (blockPage) this.blockPage = blockPage;
   }
+}
+
+/**
+ * A block page at the start: the first page, as opened, answered 403 with a few words and nothing of a site
+ * around them (no fields, no menus, hardly a link or a button, nothing drawn in a shadow root or a frame,
+ * nothing a script is still drawing), nothing about signing in (in its words or where its links go), and a
+ * sign that it blocks bots: its words say so ("blocked", "bot", "detected", a reference to quote) or the
+ * answer carries a bot service's own headers. That is the site refusing the test browser, not a login the
+ * run could know (access.ts's basic-auth and Vercel cases are read before this) and not a page of the
+ * site's own: a bare "403 Forbidden" or "Access denied" (a server's stock page, wrong file permissions) is
+ * the site's own error, which the run goes on to test. A 401 is never one (it asks for a sign-in), nor a
+ * page on a local or test host (the app's own guard). Never got past: the run ends there.
+ */
+export interface StartMarks {
+  /** The current document's HTTP status. */
+  status: number;
+  /** Its visible words, squeezed and cut, and how long they were. */
+  text: string;
+  length: number;
+  links: number;
+  fields: number;
+  /** Buttons a person can see. */
+  controls: number;
+  /** A site's own frame: a header, menus, a footer. */
+  chrome: number;
+  /** The first answer asked for a login of its own kind (a WWW-Authenticate header). */
+  asksLogin?: boolean;
+  /** Where its links and forms go (path and query), for a way in its words don't say. */
+  targets?: string[];
+  /** Open shadow roots and frames on the page: what they hold isn't read, so the page may be more than it seems. */
+  hidden?: number;
+  /** The page changed while it was watched: a script is still drawing it. */
+  drawing?: boolean;
+  /** The answer carries a bot or firewall service's own headers (botServiceAnswered). */
+  botService?: boolean;
+}
+
+/** At most this many visible characters on a block page. */
+export const BLOCK_PAGE_CHARS = 600;
+/** How long a page that looks like a block page may take to finish loading before it is read again. */
+export const START_SETTLE_MS = 3_000;
+/** How long it is then watched for a script still drawing it. */
+export const START_WATCH_MS = 1_200;
+/** At most this long for one read of the page. */
+const READ_MS = 5_000;
+/**
+ * Words of a page about signing in or an account, in a few languages: a page that says them is the site's
+ * own, never a block page. Latin-script words with word edges; the rest (no word edges there) below.
+ */
+const ACCOUNT_WORDS =
+  /\b(sign(ed|ing)?[\s-]?(in|on|up)|log(ged|ging)?[\s-]?(in|on)|login|signin|accounts?|members? only|subscri\w+|password|authenticat\w*|re-?authenticat\w*|sso|single sign[\s-]?on|session (has |is )?(expired|timed out|ended)|anmelden|anmeldung|einloggen|melden sie sich|connexion|connectez[\s-]vous|se connecter|identifiez[\s-]vous|iniciar sesi[oó]n|inicia sesi[oó]n|inicie sesi[oó]n|accedi|iniciar sess[aã]o|fa[cç]a login|inloggen|aanmelden|zaloguj|logowanie|giri[sş] yap)\b/i;
+const ACCOUNT_SCRIPT_WORDS = /войти|вход в|ログイン|サインイン|登录|登入|登錄|로그인/i;
+/** Where a way to sign in goes: a link or a form whose path or query names it. */
+const ACCOUNT_PATH = /(^|[/?#&=._-])(log[-_]?in|log[-_]?on|sign[-_]?in|sign[-_]?on|sign[-_]?up|auth|authn?|authenticate|authorize|sso|saml|oauth2?|oidc|openid|account|accounts|session|sessions|connexion|anmelden)([/?#&=._-]|$)/i;
+/**
+ * Words a block page uses to say why: it blocks bots, it saw something it didn't like, or it gives a
+ * reference to quote. A server's stock "403 Forbidden" and a site's "Only admins can see this" say none.
+ */
+const BLOCK_SIGN =
+  /\b(blocked|blocking|bots?|robots?|automated|automation|suspicious|unusual (traffic|activity|requests?)|detected|firewall|waf|countermeasures?|crawl(er|ers|ing)|scrap(er|ers|ing)|ddos|security (check|service|system|reasons?|polic(y|ies)|rules?)|ray id)\b/i;
+const STATUS_NAMES: Record<number, string> = { 401: "Unauthorized", 403: "Forbidden" };
+
+/**
+ * Whether an answer's headers are a bot or firewall service's own, set on what it answered itself rather
+ * than on every page it passes along (a cf-ray or "server: cloudflare" is on all of a site's pages behind
+ * Cloudflare, its own 403s too, so neither counts). Pure.
+ */
+export function botServiceAnswered(headers: Record<string, string>): boolean {
+  const h = (k: string) => headers[k] ?? headers[k.toLowerCase()];
+  if (h("cf-mitigated")) return true;
+  if (h("x-datadome") || h("x-dd-b") || h("x-datadome-cid")) return true;
+  if (h("x-sucuri-block")) return true;
+  if (h("x-amzn-waf-action")) return true;
+  if (/^akamaighost$/i.test((h("server") ?? "").trim())) return true;
+  return false;
+}
+
+/** Whether what the start page shows is a block page (see StartMarks). Pure. */
+export function isStartBlock(m: StartMarks): boolean {
+  if (m.status !== 403) return false;
+  if (m.asksLogin || m.drawing || (m.hidden ?? 0) > 0) return false;
+  if (m.length > BLOCK_PAGE_CHARS || m.links > 2 || m.fields > 0 || m.controls > 2 || m.chrome > 0) return false;
+  if (ACCOUNT_WORDS.test(m.text) || ACCOUNT_SCRIPT_WORDS.test(m.text)) return false;
+  if ((m.targets ?? []).some((t) => ACCOUNT_PATH.test(t))) return false;
+  return Boolean(m.botService) || BLOCK_SIGN.test(m.text) || BLOCK_REFERENCE.test(m.text);
+}
+
+/**
+ * A goal about being kept out ("check a viewer can't open the admin page", "make sure guests shouldn't see
+ * the billing page", "the report isn't visible to viewers"): a refused start page is what it means to see,
+ * never a block page. Pure.
+ */
+export function goalAboutNoAccess(goal: string): boolean {
+  return (
+    /\b(can['’]?t|cannot|can not|unable to|shouldn['’]?t|should not|mustn['’]?t|must not|may not|isn['’]?t allowed to|is not allowed to|aren['’]?t allowed to|are not allowed to|not be able to|isn['’]?t able to|no longer able to|has no access|have no access|without access)\b[^.;]{0,40}?\b(open|see|view|access|reach|get (in|to|into)|visit|load|enter|use)\b/i.test(goal) ||
+    /\b(isn['’]?t|is not|aren['’]?t|are not|never|not) (visible|shown|available|accessible|reachable)\b/i.test(goal) ||
+    /\b(redirect(s|ed)?|sent|kept|bounced) (away|out|elsewhere|back)\b|\bredirect(s|ed)? to (the )?(log|sign)[\s-]?in\b/i.test(goal)
+  );
+}
+
+/** The name a block page goes by where a wall's name is said ("Blocked by the site's bot check (a 403 block page)"). */
+export function blockPageName(status: number): string {
+  return `a ${status} block page`;
+}
+
+/** Whether a wall's name is a block page's (blockPageName). */
+export function isBlockPageName(name: string | undefined): boolean {
+  return /^a \d{3} block page$/.test(name ?? "");
+}
+
+/** What to do about a block page at the start: the last sentence of blockPageWords. Names no host. */
+export function blockPageNext(owned = false): string {
+  return owned
+    ? "This site is yours: set a bypass token for it (a Vercel bypass secret, a Cloudflare Access service token, or a header your firewall lets through) with npx contextmachines accounts site."
+    : "Try a site you own, its staging address, or ask the owner to let the tester through.";
+}
+
+/** The one message for a block page at the start: what the site did, that it isn't got past, and what to do. */
+export function blockPageWords(host: string, status: number, owned = false): string {
+  const said = `${status}${STATUS_NAMES[status] ? ` ${STATUS_NAMES[status]}` : ""}`;
+  return `${host} refused the test browser at its first page (it answered ${said}) and showed only a block page; Context Machines doesn't get past that. ${blockPageNext(owned)}`;
+}
+
+/** Runs in the page: starts watching it for a script still drawing (readStartMarks reads and stops the watch). Self-contained. */
+function watchStart(): void {
+  const w = window as unknown as { __cmStartWatch?: { n: number; o: MutationObserver } };
+  w.__cmStartWatch?.o.disconnect();
+  const watch = { n: 0, o: new MutationObserver((records) => (watch.n += records.length)) };
+  watch.o.observe(document, { childList: true, subtree: true, characterData: true });
+  w.__cmStartWatch = watch;
+}
+
+/**
+ * Runs in the page: what the start page shows, for isStartBlock. When watchStart ran first (`watched`), any
+ * node added, removed or changed since (or another document loaded) says a script is still drawing, and the
+ * watch stops. Self-contained.
+ */
+function readStartMarks(watched = false): Omit<StartMarks, "asksLogin" | "botService"> {
+  const w = window as unknown as { __cmStartWatch?: { n: number; o: MutationObserver } };
+  const watch = w.__cmStartWatch;
+  if (watch) {
+    watch.o.disconnect();
+    delete w.__cmStartWatch;
+  }
+  // Watched, and the watch is gone: another document has loaded since, which is a page still changing too.
+  const changes = watch ? watch.n + watch.o.takeRecords().length : watched ? 1 : 0;
+  const shown = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
+  };
+  const nav = performance.getEntriesByType("navigation")[0] as (PerformanceEntry & { responseStatus?: number }) | undefined;
+  const text = ((document.body as HTMLElement | null)?.innerText ?? "").replace(/\s+/g, " ").trim();
+  const count = (sel: string) => [...document.querySelectorAll(sel)].filter(shown).length;
+  const where = (u: string) => {
+    try {
+      const x = new URL(u, location.href);
+      return `${x.pathname}${x.search}${x.hash}`;
+    } catch {
+      return u;
+    }
+  };
+  const targets = [
+    ...[...document.querySelectorAll("a[href], area[href]")].map((a) => a.getAttribute("href") ?? ""),
+    ...[...document.querySelectorAll("form")].map((f) => f.getAttribute("action") ?? ""),
+    ...[...document.querySelectorAll("[formaction]")].map((b) => b.getAttribute("formaction") ?? ""),
+    ...[...document.querySelectorAll("meta[http-equiv=refresh i]")].map((m) => (m.getAttribute("content") ?? "").replace(/^[^;]*;\s*url\s*=\s*/i, "")),
+  ]
+    .filter(Boolean)
+    .slice(0, 50)
+    .map(where);
+  const hidden = [...document.querySelectorAll("*")].filter((e) => e.shadowRoot).length + [...document.querySelectorAll("iframe, frame, object, embed")].filter(shown).length;
+  return {
+    status: nav?.responseStatus ?? 0,
+    text: text.slice(0, 1000),
+    length: text.length,
+    links: count("a[href]"),
+    fields: count("input:not([type=hidden]):not([type=submit]):not([type=button]), textarea, select, [contenteditable=true]"),
+    controls: count("button, [role=button], input[type=submit], input[type=button]"),
+    chrome: count("header, nav, footer, [role=banner], [role=navigation], [role=contentinfo], [role=menubar]"),
+    targets,
+    hidden,
+    drawing: changes > 0,
+  };
+}
+
+/** Whether two addresses are the same document (the hash aside). */
+const sameDocument = (a: string, b: string) => a.split("#")[0] === b.split("#")[0];
+
+/**
+ * The status a block page at the start answered (403), or nothing when the page isn't one. Read from the
+ * page as it is now (a check that cleared has loaded the site since), and, when it looks like one, read
+ * again once it has loaded (at most START_SETTLE_MS) and been watched a moment (START_WATCH_MS), so an app
+ * still drawing itself over a 403 shell is never one. `answer` is the first document's answer, when the
+ * opener kept it, for its status and headers, used only while the page still shows that address. Never on
+ * a local or test host: a 403 there is the app's own. Never touches the page: it only reads it and waits.
+ */
+export async function startBlock(
+  page: Page,
+  answer?: { status(): number; headers(): Record<string, string>; url(): string } | null,
+  o: { settleMs?: number; watchMs?: number } = {},
+): Promise<number | undefined> {
+  let hostname = "";
+  try {
+    hostname = new URL(page.url()).hostname;
+  } catch {
+    return undefined;
+  }
+  if (!hostname || isLocalHost(hostname)) return undefined;
+  // Each read is bounded: a page that never answers (a box open, a hung script) is never one.
+  const bounded = async <T>(p: Promise<T>): Promise<T | undefined> => {
+    let timer: Parameters<typeof clearTimeout>[0];
+    try {
+      return await Promise.race([p.catch(() => undefined), new Promise<undefined>((ok) => (timer = setTimeout(ok, READ_MS)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const marks = async (watchMs: number): Promise<StartMarks | undefined> => {
+    if (watchMs > 0) {
+      await bounded(page.evaluate(watchStart));
+      // Waited here, not in the page: the page's own timers may be held.
+      await new Promise((ok) => setTimeout(ok, watchMs));
+    }
+    const m = await bounded(page.evaluate(readStartMarks, watchMs > 0));
+    if (!m) return undefined;
+    // The first answer speaks for the page only while the page still shows its address (not a page a script swapped in).
+    const same = Boolean(answer && sameDocument(answer.url(), page.url()));
+    const status = m.status || (same ? answer!.status() : 0);
+    const headers = same && answer!.status() === status ? answer!.headers() : {};
+    return { ...m, status, asksLogin: Boolean(headers["www-authenticate"]), botService: botServiceAnswered(headers) };
+  };
+  const first = await marks(0);
+  if (!first || !isStartBlock(first)) return undefined;
+  await bounded(page.waitForLoadState("load", { timeout: Math.max(1, o.settleMs ?? START_SETTLE_MS) }));
+  const settled = await marks(o.watchMs ?? START_WATCH_MS);
+  return settled && isStartBlock(settled) ? settled.status : undefined;
 }
 
 /**

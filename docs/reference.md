@@ -109,6 +109,7 @@ Keys for [reading and editing a test](test.md#read-and-edit-a-test):
 - `"goalCard"`: what the goal says must be true, read from its words: the "This test passes when" lines. Read again when the goal, the host or the card rules change.
 - `"checksBy": "person"` and `"checksHash"`: a person kept or edited the checks. A re-plan never goes over them, and a run never saves them looser.
 - `"loosened": true`: a person kept a change that checks less (typed `weaker`, or `--accept-weaker`). Every report says "check loosened by person".
+- `"answer"`: a question's answer as it was proven when saved (`text`, `quotes` with where each was seen, `subject`, and `period` for a price). A replay checks every quote again on the page, and never shows it unchecked.
 
 You can edit the JSON by hand, but `test edit` is easier: it shows the same test in plain words and checks your change the same way.
 
@@ -190,6 +191,7 @@ It holds no key or password, so it's safe to commit. `learn` uses it for whateve
 | `CONTEXTMACHINES_UNATTENDED=1` | Run as in CI or a schedule (as `CI` does): an AI billed per token then needs a cap |
 | `CONTEXTMACHINES_DEBUG=1` | Print the full error when something unexpected stops it |
 | `CONTEXTMACHINES_NO_PROMPT=1` | No menu at the end of `learn`, as `--no-prompt` |
+| `CONTEXTMACHINES_NO_INTRO=1` | No name drawn at the top of the guided start (the big mark or, in a small window, the one-line sweep) |
 | `NO_COLOR=1` | Turn colour off |
 
 The AI's keys and addresses (`ANTHROPIC_API_KEY`, `OPENAI_BASE_URL`, `OLLAMA_HOST` and the rest) are in [Bring your own AI](#bring-your-own-ai).
@@ -207,7 +209,7 @@ npx contextmachines init
 npx contextmachines doctor
 ```
 
-`init` sets up your app's folder: it finds your app and where it runs, asks which AI to use, and offers to set up your coding agents, with the MCP server (`npx contextmachines mcp`) for Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`) and Codex (`.codex/config.toml`), and a skill file that tells them how to test with it. It shows every file it will touch and asks before writing any. `doctor` checks that this machine is ready, without starting anything: Node, the browser, an AI, and where results will go, with what to do for anything missing.
+In a terminal, `init` is the guided first run (the [guided start](test.md#the-guided-start)): your site, your AI, then a question answered or a guide written and proven, then your coding agent set up to use it, after one "Apply?". `init --url <address>` uses that address without asking for it. With `--yes`, or in CI or from a coding agent, it sets up your app's folder without running tests: it finds your app and where it runs, the AI to use, and your coding agents' files, with the MCP server (`npx contextmachines mcp`) for Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`) and Codex (`.codex/config.toml`), and a skill file that tells them how to ask, guide and test with it. It shows every file it will touch and asks before writing any. `doctor` checks that this machine is ready, without starting anything: Node, the browser, an AI, and where results will go, with what to do for anything missing.
 
 - **`init`** saves your answers in `contextmachines.config.json`, which holds no key or password, so it's safe to commit ([the config file](#the-config-file)). `init --yes --url <address>` takes the defaults without asking, for scripts.
 - **`doctor`** prints one ✓ or ✗ line for each check, with what to do. It never prints a key, only the name of the setting that holds one.
@@ -246,13 +248,15 @@ To send none of it, use `--ai none`. [PRIVACY.md](../PRIVACY.md#the-tester-test-
 
 ## Exit codes
 
-| Code | `test` | `test --cases` | `learn`, `diff` | `start` | `doctor` |
-| --- | --- | --- | --- | --- | --- |
-| `0` | PASS: every step's check held (with no goal: every saved test passed) | every case was right | learned it, with or without issues | every picked test passed (or nothing was picked) | the machine is ready |
-| `1` | FAIL: a check didn't hold | a case wasn't right | something proven to fix, with `--fail-on-issues` (`diff`: new proven items, with `--fail-on-new-issues`) | a picked test failed | something is missing |
-| `2` | something typed wrong | a wrong PASS (a FAIL it passed) | something typed wrong | no terminal to ask in | |
-| `3` | couldn't run: no browser, the site didn't open, the AI couldn't plan | | couldn't learn the site: it didn't answer, the browser is missing, or something unexpected | it couldn't go on: no AI, the site didn't load, or no task could be suggested | |
-| `4` | blocked by a safety stop, or not sure (the AI got stuck, or a budget ran out) | | | a test was not sure or blocked, or one picked wasn't run | |
-| `130` | stopped with Ctrl-C | | stopped with Ctrl-C | stopped with Esc or Ctrl-C | |
+| Code | `test` | `test --cases` | `ask` | `learn`, `diff` | `start` | `doctor` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0` | PASS: every step's check held (with no goal: every saved test passed) | every case was right | a proven answer, or a guide proven or walked | learned it, with or without issues | a proven answer, or a guide proven or walked | the machine is ready |
+| `1` | FAIL: a check didn't hold | a case wasn't right | | something proven to fix, with `--fail-on-issues` (`diff`: new proven items, with `--fail-on-new-issues`) | a question's run or a guide's route failed | something is missing |
+| `2` | something typed wrong | a wrong PASS (a FAIL it passed) | something typed wrong, or neither a question nor how to do something | something typed wrong | no terminal to ask in | |
+| `3` | couldn't run: no browser, the site didn't open, the AI couldn't plan | | couldn't run: no browser, no AI, or the site didn't load | couldn't learn the site: it didn't answer, the browser is missing, or something unexpected | it couldn't go on: no AI, the site didn't load, nothing could be suggested, or what you asked for can't be done here (not a project or git folder) | |
+| `4` | blocked by a safety stop, or not sure (the AI got stuck, or a budget ran out) | | not proven: no answer the page proves, or a guide not proven or walked | | not proven: no answer the page proves, a guide not proven, or it wasn't run | |
+| `130` | stopped with Ctrl-C | | stopped with Ctrl-C | stopped with Ctrl-C | stopped with Esc or Ctrl-C | |
+
+`guide`, `guide check` and `guide accept` have their own codes ([Guides](guide.md#check-it-again)).
 
 `CONTEXTMACHINES_DEBUG=1` prints the full error when something unexpected stops it, and `NO_COLOR=1` turns colour off ([environment variables](#environment-variables)).

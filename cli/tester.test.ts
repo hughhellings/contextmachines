@@ -9,7 +9,7 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { spawn } from "node:child_process";
-import { statSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import type { Browser } from "playwright";
 import { onSite, refusedName, saidBy, siteOf, valueFor } from "../packages/scanner/src/tester/act.ts";
 import { findSaved, hostSlug, listSaved, readSaved, savedPathFor, slugOf, varsUsed, withoutSecrets, writeSaved, type SavedTest } from "../packages/scanner/src/tester/cache.ts";
@@ -22,13 +22,14 @@ import type { WalkedJourney } from "../packages/scanner/src/journeys.ts";
 import { CouldNotRun, type Action, type CachedAction as CachedActionT, type Check, type DecideInput, type PlannedStep, type StartPage, type TesterBrain, type TestEvent } from "../packages/scanner/src/tester/types.ts";
 import { colors } from "./term.ts";
 import { FILL_HELD } from "../packages/scanner/src/tester/fill.ts";
-import { verdictBox } from "./result-view.ts";
-import { actionFrom, actQuestion, ACT_SYSTEM, authPathFor, Checklist, GENERIC_NAMES, PLAN_SYSTEM, reportsWord, sessionHint, setupPathFor, signInPlan, stepNotes } from "./test-command.ts";
+import { verdictBox, verdictOf } from "./result-view.ts";
+import { actionFrom, actQuestion, ACT_SYSTEM, authPathFor, Checklist, GENERIC_NAMES, PLAN_SYSTEM, reportsWord, sessionHint, setupPathFor, signInPlan } from "./test-command.ts";
 import { askRoots, claudeAskArgs, claudeAskEnv, CLAUDE_QUIET_ENV, CODEX_QUIET } from "./ai.ts";
 import { madeUpValue, refusedMadeUp, varHint, type FieldFacts } from "../packages/scanner/src/tester/values.ts";
 import { testReportPage } from "./test-report.ts";
 import { junitXml } from "./test-junit.ts";
 import { ignoreAuth, missingVars, onOrigin, suiteExit, suiteSummary, varsFromEnv } from "./test-command.ts";
+import { assertMode } from "./bench/modes.ts";
 
 // ---------------------------------------------------------------------------------------------
 // The site: two pages, a search box, a button, an off-site link, "Pay now", "Delete account", a sign-in.
@@ -694,7 +695,8 @@ describe("what a run leaves behind", () => {
     assert.equal(result.verdict, "pass");
     assert.equal(result.steps[1]!.sameShotAs, 1);
     assert.equal(result.steps[1]!.screenshot, "step-1.jpg");
-    assert.deepEqual(readdirSync(d).filter((f) => f.endsWith(".jpg")), ["step-1.jpg"]);
+    // (each action's own photo, action-<step>-<k>.jpg, is kept beside them: a guide's)
+    assert.deepEqual(readdirSync(d).filter((f) => /^step-\d+\.jpg$/.test(f)), ["step-1.jpg"]);
     const html = testReportPage(result, { dir: d });
     assert.match(html, /looked the same as at the end of step 1/);
     assert.match(html, /poster="step-1\.jpg"/);
@@ -717,10 +719,14 @@ describe("what a run leaves behind", () => {
     assert.equal(clip("the AI was stuck: the current page is example domain at https://example.com", 40), "the AI was stuck: the current page is…");
   });
 
-  it("in a pipe, each step is one line as it ends, with what it did under it", () => {
+  it("in a pipe, nothing is said while it runs; for an agent reading --json's stderr, each step is one line as it ends", () => {
     let text = "";
     const out = { write: (s: string) => ((text += s), true), columns: 80, isTTY: false } as unknown as NodeJS.WriteStream;
-    const list = new Checklist(out, colors(false), false);
+    const quiet = new Checklist(out, colors(false), false);
+    quiet.start("Opening the site");
+    quiet.event({ type: "stepEnd", step: { n: 1, title: "Open the docs", intent: "", check: { kind: "none" }, verdict: "passed", actions: [], ms: 1200, at: 0 } });
+    assert.equal(text, "", "the tree prints once, when the test ends");
+    const list = new Checklist(out, colors(false), false, { progress: true });
     list.start("Opening the site");
     const events: TestEvent[] = [
       { type: "phase", words: "Opening the site" },
@@ -731,9 +737,8 @@ describe("what a run leaves behind", () => {
       { type: "stepEnd", step: { n: 1, title: "Open the docs", intent: "", check: { kind: "none" }, verdict: "passed", actions: [], ms: 1200, at: 0 } },
     ];
     for (const e of events) list.event(e);
-    assert.equal(text.match(/Opening the site/g)?.length, 1);
     assert.ok(!text.includes("›"));
-    assert.match(text, /✓ 1 +Open the docs +1\.2s\n +Clicking on 'Docs' link\n/);
+    assert.equal(text, "     ✓ do    Open the docs 1.2s\n");
   });
 });
 
@@ -877,7 +882,8 @@ describe("made-up values for what the goal didn't give", () => {
     assert.match(s.actions[0]!.error!, /needs a password, which is only typed from --var password/);
     assert.ok(!s.actions.some((a) => /Password/.test(a.label) && !a.error), "no password was typed");
     assert.deepEqual(site.posted, []);
-    assert.match(stepNotes(s, colors(false)).join("\n"), /needs: --var password=…/);
+    // What to do is said in the run's section: the values to pass, never made up.
+    assert.match(verdictOf(result).next ?? "", /^pass --var password=… --var email=… \(values it won't make up\)/);
   });
 
   it("a sign-in with no account to sign in as ends BLOCKED AUTH_ACCOUNT_NEEDED with the fix, never FAIL", async () => {
@@ -1022,12 +1028,12 @@ describe("the suite: every saved test, replayed", () => {
     assert.equal(ran.code, 1, ran.stderr);
     const said = JSON.parse(ran.stdout);
     assert.deepEqual(said.summary, { tests: 3, passed: 1, failed: 1, notSure: 1, blocked: 0, couldNot: 0, healed: 0, weak: 0 });
-    assert.match(ran.stderr, /Tests {2}1 passed · 1 failed · 1 not sure/);
-    // Each test on one line, then a box for each that didn't pass, with why the one that needs healing couldn't be.
-    assert.match(ran.stderr, /✓ PASS +open-the-docs · 127\.0\.0\.1:\d+ · 1\/1 steps/);
-    assert.match(ran.stderr, /Tests {2}[^\n]*\n[\s\S]*FAIL +docs-show-pricing · Step 1 of 1[\s\S]*NOT SURE +search-renamed · Step 1 of 1/, "the boxes come after the summary, failures only");
-    assert.doesNotMatch(ran.stderr, /\n\n {2}[✓✗?] (PASS|FAIL|NOT SURE) +[\w-]+ ·[^\n]*\n\n {2}[✓✗?] /, "one line a test, no blank lines between");
-    assert.doesNotMatch(ran.stderr, /PASS +open-the-docs · Step/, "no box for a pass");
+    assert.match(ran.stderr, /Tests {2}1 failed \| 1 not sure \| 1 passed \(3\)/);
+    // Each test on one line under its site, then a section for each that didn't pass, with why the one that needs healing couldn't be.
+    assert.match(ran.stderr, /\n {3}✓ open the docs [\d.]+s · reached the page only · replayed\n/, "named by its goal");
+    assert.match(ran.stderr, /Failed 1[\s\S]*FAIL \[127\.0\.0\.1:\d+\] docs show pricing\nStep 1 of 1[\s\S]*Not sure 1[\s\S]*NOT SURE \[127\.0\.0\.1:\d+\] search for locator\nStep 1 of 1[\s\S]*\n {6}Tests {2}/, "the sections come before the summary, for what didn't pass only");
+    assert.doesNotMatch(ran.stderr, /\n {3}[✓✗?] [^\n]*\n\n {3}[✓✗?] /, "one line a test, no blank lines between");
+    assert.doesNotMatch(ran.stderr, /\] open the docs\n/, "no section for a pass");
     assert.match(ran.stderr, /no AI to find another way/);
     // Nothing was healed with no AI: nothing says it was, and the file is as it was.
     assert.doesNotMatch(ran.stderr, /healed|saved test updated|asking the AI/);
@@ -1042,8 +1048,10 @@ describe("the suite: every saved test, replayed", () => {
     assert.ok(said.tests.every((t: { report?: string }) => t.report && existsSync(resolve(t.report))));
 
     // --grep: only those whose name or goal has the words. All passed: exit 0.
-    const one = await cli(["--out", out, "--ai", "none", "--grep", "open the", "--json"]);
+    const one = await cli(["--out", out, "--ai", "none", "--grep", "open the", "--json", "--verbose"]);
     assert.equal(one.code, 0, one.stderr);
+    // --verbose in a run of several: each test's PASS line or box, its report, and its time, steps and AI use.
+    assert.match(one.stderr, /\n {2}open the docs\n[\s\S]*Report {4}[^\n]*report\.html\n {2}[\d.]+s · 1 of 1 step · no AI\n/, one.stderr);
     assert.deepEqual(JSON.parse(one.stdout).tests.map((t: { name: string }) => t.name), ["open-the-docs"]);
     const none = await cli(["--out", out, "--ai", "none", "--grep", "nothing like this"]);
     assert.equal(none.code, 2);
@@ -1100,10 +1108,12 @@ describe("log in once", () => {
     // The password from the environment, the email from --var.
     const ran = await cli(["--setup", goal, "--url", at("login"), "--out", out, "--ai", "none", "--var", "email=tester@fixture.test"], { CM_VAR_PASSWORD: "hunter2-secret" });
     assert.equal(ran.code, 0, ran.stdout + ran.stderr);
-    assert.match(ran.stdout, /Signed in +session saved to .*\.auth\/127\.0\.0\.1-\d+\.json \(git-ignored, only you can read it\)/);
+    // Owner-only where the file has modes; on Windows (no file modes) it never claims it (sessionKeptNote).
+    const kept = process.platform === "win32" ? "git-ignored; on Windows, who can read it is set by the folder's own permissions" : "git-ignored, only you can read it";
+    assert.ok(new RegExp(String.raw`Signed in +session saved to .*\.auth[\\/]127\.0\.0\.1-\d+\.json \(` + kept.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`\)`).test(ran.stdout), ran.stdout);
     assert.ok(site.posted.some((p) => p.includes("hunter2-secret")), "the real password was typed");
     const auth = join(out, ".auth", `${host}.json`);
-    assert.equal(statSync(auth).mode & 0o777, 0o600);
+    assertMode(auth, 0o600);
     assert.match(readFileSync(auth, "utf8"), /fixture-session-cookie/);
     assert.ok(readFileSync(join(out, ".gitignore"), "utf8").split("\n").includes(".auth/"));
     // Never shown or written: not the values, not the session.
@@ -1121,13 +1131,20 @@ describe("log in once", () => {
     writeSaved(join(out, "tests", host, "see-my-account.json"), savedTest("see my account", "account", { kind: "text_visible", text: "Signed in" }, []));
     const signedIn = await cli(["--out", out, "--ai", "none", "--json"]);
     assert.equal(signedIn.code, 0, signedIn.stderr);
-    assert.match(signedIn.stderr, /see-my-account · 127\.0\.0\.1:\d+ · signed in/);
+    assert.match(signedIn.stderr, /see my account [\d.]+s · [^\n]*signed in/);
     const signedOut = await cli(["--out", out, "--ai", "none", "--signed-out"]);
     assert.equal(signedOut.code, 1, signedOut.stderr);
     // One goal, too.
     const single = await cli(["see-my-account", "--out", out, "--ai", "none"]);
     assert.equal(single.code, 0, single.stderr);
     assert.match(single.stdout, /signed in/);
+    // In a log, each step's line as it ends, so a long run shows it is going; then the tree.
+    const stepAt = single.stdout.search(/\n {5}✓ do {4}/);
+    const siteAt = single.stdout.search(/\n ✓ \[127\.0\.0\.1:\d+\]/);
+    assert.ok(stepAt >= 0 && stepAt < siteAt, single.stdout);
+    // One step that passed: its counts are the test's, so no Steps row.
+    assert.match(single.stdout, /Tests {2}1 passed \(1\)/);
+    assert.doesNotMatch(single.stdout, /Steps {2}/);
   });
 
   it("a value the sign-in names but nobody gave is asked for, never made up", async () => {
@@ -1303,7 +1320,7 @@ describe("starter tests from learn's journeys", () => {
     const said = JSON.parse(ran.stdout);
     assert.equal(said.tests[0].draft, true);
     assert.equal(said.tests[0].verdict, "not_sure");
-    assert.match(ran.stderr, /open-the-docs · 127\.0\.0\.1:\d+ · draft/);
+    assert.match(ran.stderr, /Open the docs [\d.]+s · [^\n]*draft/);
     assert.match(ran.stderr, /run the draft once with an AI/);
     assert.match(ran.stderr, /no AI: drafts, and steps that need healing, are not sure/);
     assert.match(ran.stderr, /a draft's first run needs an AI/);

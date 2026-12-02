@@ -68,9 +68,9 @@ describe("contextmachines test (the suite) and turned-off tests", () => {
     const exit = await runSuite(opts(outDir, out, said));
     assert.equal(exit, TEST_EXIT.couldNot, `${said.join("\n")}\n${out.text}`);
     assert.match(out.text, /1 saved test .*· 1 turned off/);
-    assert.match(out.text, /search-for-mugs/);
+    assert.match(out.text, /Search for mugs/, "named by its goal");
     assert.match(out.text, /1 turned off/);
-    assert.match(out.text, /1 test not run: turned off \(open-the-cart\)/);
+    assert.match(out.text, /Turned off {2}1 test \(open-the-cart\)/);
     assert.doesNotMatch(out.text, /open-the-cart.*passed/);
   });
 

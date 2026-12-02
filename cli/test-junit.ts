@@ -36,7 +36,7 @@ function stepsText(r: TestResult): string {
   if (r.loosened) lines.push(`note: ${r.loosened}`);
   if (!view.noOutcomes) {
     lines.push("this test passes when:");
-    for (const b of view.bullets) lines.push(`  ${b.letter}. ${b.words} ${b.steps.length ? `<- step${b.steps.length === 1 ? "" : "s"} ${b.steps.join(", ")} [measured]` : "<- NOT CHECKED"}`);
+    for (const b of view.bullets) lines.push(`  ${b.letter}. ${b.words} ${b.steps.length ? `<- step${b.steps.length === 1 ? "" : "s"} ${b.steps.join(", ")} [measured]` : b.byAnswer ? "<- the ANSWER [measured]" : "<- NOT CHECKED"}`);
     if (view.freshLoad && !view.freshLoad.off) lines.push(`  (and the site still shows it after a reload) [${view.freshLoad.status === "unmeasured" ? "not measured" : "measured"}]`);
   }
   for (const s of r.steps) {

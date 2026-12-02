@@ -8,11 +8,12 @@
  * (result-view.test.ts).
  */
 import { pathToFileURL } from "node:url";
+import { MEMBER_MISS_HEADLINE, PERIOD_ADJ, partPeriod, ROLE_MISS_HEADLINE } from "../packages/scanner/src/tester/answer.ts";
 import { expected } from "../packages/scanner/src/tester/check.ts";
-import { BLOCKED_BY_WALL } from "../packages/scanner/src/tester/botwall.ts";
+import { BLOCKED_BY_WALL, blockPageNext, isBlockPageName } from "../packages/scanner/src/tester/botwall.ts";
 import { fillLine } from "../packages/scanner/src/tester/fill.ts";
 import { JUDGED_LABEL } from "../packages/scanner/src/tester/judge.ts";
-import type { StepResult, StepVerdict, TestResult, TestVerdict } from "../packages/scanner/src/tester/types.ts";
+import type { Answer, StepResult, StepVerdict, TestResult, TestVerdict } from "../packages/scanner/src/tester/types.ts";
 import { linked, padTo, safe, seconds, visibleWidth, wrapTo, type Colors, type Links } from "./term.ts";
 
 /** A verdict of a test or of a step, said the same way. */
@@ -147,11 +148,16 @@ export function verdictOf(result: TestResult, o: { fix?: string; nudge?: string 
   for (const n of result.labelNotes ?? []) notes.push(`plan note: ${n}`);
   if (result.botWall && step && !(step.reason ?? "").includes(result.botWall)) notes.unshift(`${BLOCKED_BY_WALL} (${result.botWall})`);
   let next: string | undefined;
-  if (result.botWall) next = o.fix ?? "Context Machines doesn't get past bot checks. Try a site you own, its staging address, or ask the owner to let the tester through.";
+  if (result.botWall) next = o.fix ?? (isBlockPageName(result.botWall) ? blockPageNext() : "Context Machines doesn't get past bot checks. Try a site you own, its staging address, or ask the owner to let the tester through.");
   else if (step?.needs?.length) next = `pass ${step.needs.map((n) => `--var ${n}=…`).join(" ")} (values it won't make up), then run it again.`;
   else if (result.verdict === "blocked") next = o.fix ?? "Watch the run to see what stopped it, then run it again.";
   else if (result.verdict === "not_sure") next = o.nudge ?? "Watch the run: if the site did the right thing, say more in the goal (or add --context), then run it again.";
   else if (result.verdict === "fail") next = "Watch the run to see where it went wrong. If the site is right, the goal's words may be off.";
+  // A question with no proven answer: why, in the answer's own words, never the AI's answer.
+  if (result.answerMiss && result.verdict === "not_sure") {
+    const { headline, saw } = answerMissParts(result.answerMiss);
+    return { headline, saw: plainNote(saw), ...(where ? { where } : {}), notes, next: ANSWER_MISS_NEXT };
+  }
   if (step) {
     return {
       headline: `Step ${step.n} of ${result.steps.length}: ${step.title}`,
@@ -223,6 +229,8 @@ export function passLine(result: TestResult, c: Colors, width: number): string[]
   const lines = wrapTo(safe(what, 400), Math.max(20, width - 10 - visibleWidth(tail)), { whole: true });
   const out = lines.map((l, i) => `${i === 0 ? `  ${verdictMark("pass", c)} ${verdictWord("pass", c)}  ` : " ".repeat(10)}${l}${i === lines.length - 1 ? tail : ""}`);
   const under = (note: string) => out.push(...wrapTo(note, Math.max(20, width - 10), { whole: true }).map((l) => `${" ".repeat(10)}${c.dim(l)}`));
+  // What a find ended on, read by code off the page: right under the PASS, as plain as an answer.
+  if (result.found) out.push(...wrapTo(safe(result.found.text, 600), Math.max(20, width - 10), { whole: true }).map((l) => `${" ".repeat(10)}${l}`));
   if (kind === "reached" && last) under(`checked: ${safe(expectedOf(last) ?? last.title, 300)}`);
   if (kind === "weak") under(`note: ${safe(result.passNote ?? WEAK_WORDS, 400)}`);
   if (last?.weak) under(`note: ${safe(last.weak, 400)}`);
@@ -232,6 +240,83 @@ export function passLine(result: TestResult, c: Colors, width: number): string[]
   for (const n of result.labelNotes ?? []) under(`plan note: ${safe(n, 300)}`);
   return out;
 }
+
+/** The answer's word, in place of PASS when a question was answered: "ANSWER", bold green. */
+export const ANSWER_WORD = "ANSWER";
+/** The most of a quote shown on a line: the page's own words, so cut, never changed. */
+export const QUOTE_SHOWN = 120;
+
+/** A quote of the page's words as it is shown: made safe, cut, in quote marks (site text, never the tester's). */
+const quoted = (text: string) => `"${safe(text, QUOTE_SHOWN)}"`;
+
+/** Items laid on lines at most `width` wide, two spaces apart, each whole: a route reads as its numbered steps. */
+function spread(items: readonly string[], width: number): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    const last = out.at(-1);
+    if (last !== undefined && visibleWidth(last) + 2 + visibleWidth(item) <= width) out[out.length - 1] = `${last}  ${item}`;
+    else out.push(item);
+  }
+  return out;
+}
+
+/** Where an answer's words start: past "   ANSWER  ", and where its lines go on under it. */
+const ANSWER_COLUMN = 11;
+
+/**
+ * A question's answer, shown only when its words were proven on the page and the run passed: "   ANSWER  <answer>",
+ * then where it was seen with the page's own words, then how it was measured, each under the answer. A HOW-TO
+ * shows the route and what you'll see at its end. A result with an answer that isn't a PASS shows nothing (the
+ * guard, whatever made it).
+ */
+export function answerLines(result: TestResult, c: Colors, width: number): string[] {
+  const a = result.answer;
+  if (result.verdict !== "pass" || !a) return [];
+  const indent = " ".repeat(ANSWER_COLUMN);
+  const room = Math.max(20, width - ANSWER_COLUMN);
+  const head = a.kind === "howto" && a.route?.length ? spread(a.route.map((r, i) => `${i + 1}. ${safe(r, 120)}`), room) : wrapTo(safe(a.text, 400), room, { whole: true });
+  const out = head.map((l, i) => (i === 0 ? `   ${c.bold(c.green(ANSWER_WORD))}  ${l}` : `${indent}${l}`));
+  const under = (line: string) => out.push(...wrapTo(line, room, { whole: true }).map((l) => `${indent}${c.dim(l)}`));
+  const where = shortAddress(a.url) ?? a.url;
+  const again = a.checkedAgain ? " · checked again just now" : "";
+  if (a.kind === "howto") under(`you'll see ${quoted(a.quotes[0]?.text ?? "")} on ${safe(where, 200)}${again}`);
+  else {
+    under(`seen on ${safe(where, 200)} ${a.quotes.map((q) => quoted(q.text)).join(" · ")}${again}`);
+    under(`measured: ${measuredWords(a)}`);
+  }
+  if (a.changedFrom) under(`changed since it was saved (was ${quoted(a.changedFrom)})`);
+  for (const n of result.pageNotes ?? []) under(`page note: ${safe(n, 300)}`);
+  return out;
+}
+
+/**
+ * How a FACT answer was measured, in plain words: its quote (or each price) on the page in the box of the item it
+ * names, the price read after pressing the switch, or why the other price couldn't be read after it.
+ */
+export function measuredWords(a: Answer): string {
+  const parts = a.parts ?? [];
+  const what = parts.length > 1 ? `each ${parts.every((p) => p.kind === "money") ? "price" : "value"} is` : `the quote${a.quotes.length === 1 ? " is" : "s are"}`;
+  const box = a.item ? `in the ${quoted(a.item)} box` : "in the same box as what was asked about";
+  const after = parts.find((p) => p.pressed);
+  const period = after ? partPeriod(after) : undefined;
+  const pressed = after?.pressed && period ? `; the ${PERIOD_ADJ[period]} price was read after pressing ${quoted(after.pressed)}` : "";
+  return `${what} on the page, ${box}${pressed}${a.unread ? `; ${safe(a.unread, 200)}` : ""}`;
+}
+
+/** The NOT SURE headline when a question got no answer that the page proves. */
+export const ANSWER_MISS_HEADLINE = "Couldn't find the answer on the page it reached";
+/** The NOT SURE headline when a HOW-TO's route isn't shown by its steps. */
+export const ROUTE_MISS_HEADLINE = "Couldn't show the way";
+/**
+ * A question's miss as its headline and what was seen: a route's or a person's miss carries its own headline ("Couldn't
+ * show the way: …"), any other is the answer's. Pure.
+ */
+export function answerMissParts(miss: string): { headline: string; saw: string; own: boolean } {
+  const own = [ROUTE_MISS_HEADLINE, MEMBER_MISS_HEADLINE, ROLE_MISS_HEADLINE].find((h) => miss.startsWith(`${h}: `));
+  return own ? { headline: own, saw: miss.slice(own.length + 2), own: true } : { headline: ANSWER_MISS_HEADLINE, saw: miss, own: false };
+}
+/** What to do after a question got no answer. */
+export const ANSWER_MISS_NEXT = "Watch the run. If the answer is on another page, say which in the question ('… on the pricing page'), then run it again.";
 
 /** A file as a link that opens it where the terminal takes links (OSC 8), the plain words otherwise. */
 export function fileLink(path: string, words: string, links: Links | undefined): string {
@@ -279,14 +364,9 @@ export function howWords(o: { replayed: boolean; asks: number; tokens: string; c
   return [o.tokens, o.cost].filter(Boolean).join(" · ");
 }
 
-/** One test in a run of several, on one line: "✓ PASS     open-the-docs · localhost:3000 · 1/1 steps · 1.2s". `about`: where and as what it ran. */
-export function testLine(name: string, result: Pick<TestResult, "verdict" | "passed" | "steps" | "ms">, details: string[], c: Colors, about: string[] = []): string {
-  const pad = " ".repeat(Math.max(1, 9 - visibleWidth(VERDICT_WORD[result.verdict])));
-  return `  ${verdictMark(result.verdict, c)} ${verdictWord(result.verdict, c)}${pad}${c.bold(safe(name))}${c.dim([...about.map((a) => safe(a)), `${result.passed}/${result.steps.length} steps`, seconds(result.ms), ...details].filter(Boolean).map((w) => ` · ${w}`).join(""))}`;
-}
-
 /** --quiet: the whole run on one line: "✗ FAIL  <goal> · Step 2 of 3: … · contextmachines/runs/…/report.html". */
 export function quietLine(name: string, result: TestResult, report: string, c: Colors): string {
+  if (result.verdict === "pass" && result.answer) return `${verdictMark("pass", c)} ${c.bold(c.green(ANSWER_WORD))}  ${safe(result.answer.text, 300)}${c.dim(` · ${report}`)}`;
   const pad = " ".repeat(Math.max(1, 9 - visibleWidth(VERDICT_WORD[result.verdict])));
   const why = result.verdict === "pass" ? "" : verdictOf(result).headline;
   return `${verdictMark(result.verdict, c)} ${verdictWord(result.verdict, c)}${pad}${safe(name)}${c.dim([why ? ` · ${safe(why, 300)}` : "", ` · ${seconds(result.ms)}`, ` · ${report}`].join(""))}`;

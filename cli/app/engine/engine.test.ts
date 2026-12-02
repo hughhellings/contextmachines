@@ -320,7 +320,7 @@ describe("plan first, waitFor and the 3/5 guard, retries", () => {
   });
 
   it("waitFor: the garden's slow report page (6 s) is waited for by the browser: a click, one wait and done, 3 model asks", async () => {
-    const brain = scripted([{ title: "Open Reports", intent: "Click Reports and wait for the report", check: { kind: "text_visible", text: "Report" } }], { "Open Reports": [{ click: ["link", "Reports"] }, "wait", "done"] });
+    const brain = scripted([{ title: "Open Reports", intent: "Click Reports and wait for the report", check: { kind: "text_visible", text: "Reports" } }], { "Open Reports": [{ click: ["link", "Reports"] }, "wait", "done"] });
     const { result } = await run({ goal: "Open the reports", url: garden.url, brain, checkWaitMs: 500 });
     assert.equal(result.verdict, "pass", JSON.stringify(result.steps.map((s) => [s.verdict, s.reason, s.actions.map((a) => a.label)])));
     assert.ok(brain.decides.length <= 3, `asks: ${brain.decides.length}`);

@@ -20,7 +20,7 @@ import { expected } from "./check.ts";
 import { claimProblem, MAX_CLAIM } from "./judge.ts";
 import { observe, PLAN_SNAPSHOT_CHARS } from "./observe.ts";
 import { SIZE } from "./record.ts";
-import { checkGuesses, heldAtStart, knownAtStart, masker, openAsVisitor, planChecked, planProblem, replanOf, runTest, type KnownAtStart, type RunOptions, type RunOutcome } from "./run.ts";
+import { checkGuesses, heldAtStart, holdsStop, knownAtStart, masker, openAsVisitor, planChecked, planProblem, replanOf, runTest, type KnownAtStart, type RunOptions, type RunOutcome } from "./run.ts";
 import { splitSignIn } from "./signedin.ts";
 import { fenceNotes, notesDigest, tidyNotes } from "./notes.ts";
 import { CouldNotRun, NOT_SIGNING_IN, type Check, type PlannedStep, type StartPage, type StepResult, type TesterBrain, type TestEvent, type TestResult } from "./types.ts";
@@ -379,7 +379,8 @@ export async function runPlan(o: RunPlanOptions): Promise<PlanRunOutcome> {
   const owned = cards.some((c) => !c.enabled || c.kind === "assert" || c.edited) || logins.size > 1;
   // The person's notes about the site, as the saved file keeps them (a digest): changed notes plan it again from its goal.
   const notesId = notesDigest(rest.siteNotes ? (rest.masker ?? masker(rest.vars ?? {}))(tidyNotes(rest.siteNotes)) : undefined);
-  const re = replanOf(saved, { ownChecks, owned, ai: Boolean(rest.brain), ...(rest.noHeal ? { noHeal: true } : {}), notes: notesId });
+  // A guide's stop is never planned away: the press it stops before is never made (run.ts holdsStop).
+  const re = replanOf(saved, { ownChecks, owned, ai: Boolean(rest.brain) && !holdsStop(saved), ...(rest.noHeal ? { noHeal: true } : {}), notes: notesId });
   if (re.why) {
     const outcome = await runTest({ ...rest, goal: o.goal, url: o.url, replanned: re.why, ...(previous?.visitor ? { visitor: true } : {}), ...(on ? { on } : {}) });
     const steps = outcome.save?.steps ?? [];

@@ -11,7 +11,8 @@
  * - payment providers' card frames
  * - every field the run filled from a secret (SecretFields, which act.ts fills)
  *
- * The recorded video can't be masked this way.
+ * The recorded video can't be masked this way. Personal data (emails, phones, the user's name,
+ * avatars) is masked for a guide's photos by personal-mask.ts, which hands its boxes in as `extra`.
  */
 import type { Locator, Page, PageScreenshotOptions } from "playwright";
 
@@ -62,17 +63,18 @@ export class SecretFields {
   }
 }
 
-/** What to paint over now: the secure fields of the page and its frames, and the run's secret-filled fields. */
-export function maskLocators(page: Page, fields?: SecretFields): Locator[] {
+/** What to paint over now: the secure fields of the page and its frames, the run's secret-filled fields, and any `extra`. */
+export function maskLocators(page: Page, fields?: SecretFields, extra: readonly Locator[] = []): Locator[] {
   const out: Locator[] = [page.locator(SELECTOR)];
   for (const frame of page.frames()) if (frame !== page.mainFrame()) out.push(frame.locator(SELECTOR));
   if (fields) out.push(...fields.locators());
+  out.push(...extra);
   return out;
 }
 
 /** Options to spread into any page.screenshot() call: `{ ...shotOptions, ...maskOptions(page, fields) }`. */
-export function maskOptions(page: Page, fields?: SecretFields): Pick<PageScreenshotOptions, "mask" | "maskColor"> {
-  return { mask: maskLocators(page, fields), maskColor: MASK_COLOR };
+export function maskOptions(page: Page, fields?: SecretFields, extra?: readonly Locator[]): Pick<PageScreenshotOptions, "mask" | "maskColor"> {
+  return { mask: maskLocators(page, fields, extra), maskColor: MASK_COLOR };
 }
 
 /** A screenshot with every secure field painted over. */

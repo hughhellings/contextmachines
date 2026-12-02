@@ -6,7 +6,59 @@ What each release does, for the people running it. Versions follow [semantic ver
 
 First release.
 
-Say in plain words what should work. A real browser does it, step by step. The browser, not the AI, measures each check and says PASS or FAIL; when it can't tell, it says NOT SURE, and when something stands in the way, BLOCKED with what to do.
+Ask any website how it works or how to do something. A real browser goes to the site and finds out: a question gets an answer only when the page's own words prove it, and "how to …" gets a step-by-step guide proven on the live site. When something can't be proven, it says so, and why.
+
+### Ask
+
+- **`npx contextmachines ask "<anything>" --url <site>`.** A question ("How much is the Pro plan?") gets `✓ ANSWER` with where the page shows it and the report that proves it, or `? NOT SURE` with why. "How to …" gets a guide, as `guide` writes it. Anything else is refused before anything runs, saying how to ask.
+- **Code writes the answer, not the AI.** The AI only points at the answer; code checks every quote is on the page, beside what was asked, and writes the answer from the page's own words ("Pro: £9 a month, or £90 a year."). It presses a Monthly/Yearly switch once, signed out, to read the other price. "How do I …" through `ask` gets a guide, as "how to …" does.
+- **Casual words are read once** into a plain question, shown before anything runs.
+- **A saved question checks its answer again** with no AI; a quote that's gone or a price that changed is NOT SURE.
+- **`--json`** gives the answer or the guide, its verdict and its paths. **Exit codes:** 0 proven (or a guide walked), 2 neither a question nor a how-to, 3 couldn't run, 4 not proven.
+
+### Guides
+
+- **`npx contextmachines guide "how to …" --url <site>`** finds the route on the live site, does each step and writes the guide: Markdown and one HTML page that works offline, a photo per step with the control to press highlighted. `--out docs/guides` copies it into your docs.
+- **Saved as a test.** Each guide keeps its own test in its folder, never one of your tests.
+- **`guide check <guide>` or `--all`** replays it with no AI: still works, still walks, changed (a redraft in `draft/` with `changes.md`), broken at step N, or couldn't check, with why. `--url` checks a preview or a deploy. `--ai` lets an AI find a control that moved.
+- **`guide accept <guide>`** takes the redraft. A guide is never overwritten by a check, nor by a new try that comes out lower.
+- **A workflow for CI** checks every guide after each deploy and fails the job when one is broken; a changed guide is a warning, with its redraft as an artifact.
+- **It stops before a last press that can't be taken back** (send, invite, delete, pay), shows it highlighted and not pressed, and is proven up to that step.
+- **Personal data masked** in every photo: email addresses, phone numbers and avatars, on top of password and card fields. A photo that can't be masked isn't kept. Typed values show only as placeholders, like `{email}`.
+
+### Proven, Walked, Not proven
+
+- **Proven:** an answer whose every quote was found on the page; a guide whose every step ran, was measured by the browser, and whose end page was confirmed, showing every action the run did.
+- **Walked:** a guide whose every step was done and measured, but whose end page wasn't confirmed.
+- **Not proven:** NOT SURE for an answer, with why, and no answer shown; for a guide, a step failed, was blocked or judged only by an AI, and it says where.
+- An AI's judgement alone is never proven. A guide that asks for a fact and read none, or met a bot wall, is never walked.
+
+### First run
+
+- **One guided first run.** `npx contextmachines` in a terminal (or `start`, or `init`) asks for your site, checks it loads, and which AI to use, then "What do you want to know or do on <your site>?". Up to three suggestions sit under the box, a question first, then a how-to; ↑/↓ moves the marker and Enter takes it, or type your own. It goes where `ask` sends it, and you see the plan, then the answer or the guide, and the report.
+- **The plain words of a route** work in the box too: find what's broken, set up my coding agent, run tests on every change, open it in my browser.
+- **Your coding agent, after the result.** In your app's folder it asks "Let your coding agent use this?": the MCP server and skill, ticked for the agents it finds, then the changes and one "Apply?". Your own files only gain our line or entry.
+- **A workflow, on a yes,** once something is saved, in a git folder.
+- **It ends with one Next line:** the same thing asked again with `ask`.
+- **`init --yes`** sets up your app's folder without asking or running anything. **`doctor`** checks this machine is ready and never prints a key.
+- **Your plan, not a key.** A signed-in Claude Code or Codex is used first, with no key and no separate bill. API keys for Anthropic, OpenAI, Gemini, Vercel AI Gateway and OpenRouter, any OpenAI-compatible server, and Ollama on your machine work too.
+
+### Coding agents and MCP
+
+- **An MCP server.** `npx contextmachines mcp` gives Claude Code, Codex, Cursor or any MCP client `ask_site` (a proven answer), `write_guide` (a guide, and whether it is proven, walked or not) and `check_guide` (a guide, or all, checked again with no AI), with `list_guides`, `suggest_tasks`, `run_test`, `run_saved`, `get_result` and `list_tests`. Runs are signed out, one at a time, and only verdicts, answers, reasons and paths come back.
+- **A skill** that tells the agent how to use it, and never to call a flow working without proof.
+- **`--json`** on `ask`, `guide` and `test` prints a result for an agent to read, with progress on stderr.
+
+### Keeping routes true with `test`
+
+- **One sentence.** `npx contextmachines test "<what should work>" --url <site>` plans the steps, does them in a real browser, and gives PASS, FAIL, NOT SURE or BLOCKED, a video and a report.
+- **The browser measures, the AI plans.** Words on the page, the address, an element, a control's state or a field's value. When nothing measured fits, a separate AI judges from the final screen only, must quote the page, is asked twice, and is labelled "judged by AI". `--measured-only` turns it off.
+- **NOT CHECKED.** Anything the goal says must be true that nothing measures shows as NOT CHECKED, and the test ends at most NOT SURE.
+- **A change has to be kept.** After something is made, changed or deleted, the page is opened again in a fresh browser; a change gone on the reload is NOT SURE.
+- **Saved tests replay with no AI,** in a few seconds, with the checks still measured. A moved button is healed and the change shown. `test show` and `test edit` print and edit a test in plain words; a change that checks less needs the word `weaker`.
+- **A suite and CI.** `npx contextmachines test` replays every saved test (`--grep`, `--last-failed`, `--retries`, `--junit`). The `action/ci` GitHub Action replays them on every pull request. `--max-tokens` and `--max-usd` cap spend.
+- **Sign-in, setup and more.** Test accounts (`--as`), a saved session (`--setup`), sign-in codes, `--before` and `--after`, screen sizes, languages, time zones, webhooks, an accessibility scan, `ui` (a local app) and `learn` (a fix list for your own app).
+- **A benchmark runner.** `test --cases <file.json>` prints a scorecard and exits 2 on any wrong PASS.
 
 ### Measured
 
@@ -18,80 +70,14 @@ Measured on the 1.0.0 build, 2026-11-28, with a signed-in Claude Code (`--ai cla
 | 60 goals on public sites, each run 3 times | 177 of 180 | 0 | 0 | the same verdict on all 60 goals in every run; the 3 misses were gnu.org being down |
 | 40 other public sites, sharing no host with the others | 35 of 40 | 0 | 1 | 4 NOT SURE; the wrong FAIL was an advert covering the button the test needed |
 
-A wrong PASS (saying something works when it doesn't) is the number that must stay at 0. When the tester can't tell, it says NOT SURE rather than guess, and NOT SURE is never counted as right.
-
-### Start here
-
-- **A guided start.** `npx contextmachines` asks for your site and which AI runs the tests, suggests a few things a visitor can do there, and runs the ones you pick. Each one that passes is saved.
-- **Write your own test there.** The last line of the list takes up to five goals in your own words.
-- **A workflow, on a yes.** Once a test is saved, in a git folder, it offers to add `.github/workflows/contextmachines.yml`.
-- **`doctor`** checks this machine is ready (Node, the browser, an AI, where results go), with the one thing to do for anything missing. It never prints a key.
-- **`init`** sets up your app's folder: the address, the AI, and your coding agents. It shows every file it will touch and asks first.
-- **Your plan, not a key.** A signed-in Claude Code or Codex is used first, with no key and no separate bill: it runs on your plan. API keys for Anthropic, OpenAI, Gemini, Vercel AI Gateway and OpenRouter, any OpenAI-compatible server, and Ollama on your machine work too.
-- **The first run just works.** `test`, `ui`, `learn` and `accounts setup` offer the one-time browser download at a terminal.
-- **Short help.** `npx contextmachines --help` fits on one screen; `help <command>` has each command's options and exit codes.
-
-### Testing
-
-- **One sentence.** `npx contextmachines test "<what should work>" --url <site>` plans the steps, does them in a real browser, and gives a verdict, a video and a report.
-- **A URL alone.** `test --url <site>` suggests 5 to 10 tasks a signed-out visitor would do, and you tick the ones to run. `--pick` and `--all` do the same in a pipe.
-- **`--explore`** runs every suggested task on one budget and writes one page for the site.
-- **The test in plain words.** Before the first action it prints "This test passes when", then each step as `Do:` and `Passes when:`, each check tagged `[measured]` or `[judged by AI]`. Enter runs it, `e` edits it, `q` quits. After the run it prints again, ticked or crossed.
-- **`test show` and `test edit`.** Print a saved test in those words, or edit them in `$EDITOR` and save them back, read by code with no AI.
-- **A change that checks less needs the word `weaker`.** Cutting a quote, a number or a check is kept only when you type `weaker`, and every report then says "check loosened by person". The AI can never loosen a check you kept.
-- **Stable ids.** Each test has an id that never changes. `test <id>` runs it, whatever its file is called, and `--file` rewords its goal while keeping its steps and checks.
-- **Saved tests replay with no AI,** in a few seconds, with the checks still measured. A renamed or moved button is healed: the AI is asked about that step only, and the change is shown.
-- **A suite.** `npx contextmachines test` replays every saved test. `--grep`, `--last-failed`, `--retries` (a pass on a retry is FLAKY) and `--junit` pick and report them.
-- **Setup and clean-up.** `--before` and `--after`, in words or as one request to your app's own server, saved with the test.
-- **Sign-in.** Test accounts (`--as`), a session saved once (`--setup`), authenticator codes, a local mail catcher, and a by-hand sign-in window for codes a run can't read.
-- **The app.** `npx contextmachines ui` opens a local app to write, run and review tests, with projects, runs, issues, accounts and settings. It listens on 127.0.0.1 only.
-- **Screen sizes, languages and time zones.** `--viewport`, `--phone`, `--locale` and `--timezone`.
-- **Results to a webhook.** `--notify` posts to Slack, Discord or any JSON webhook when a test didn't pass.
-- **An accessibility scan** on every page a run reaches, eight measured rules. It never changes a verdict.
-- **A benchmark runner.** `test --cases <file.json>` runs every case in a file and prints a scorecard: right, wrong PASS, wrong FAIL, not sure, blocked. Two cases never run on one host at once; `--host-at-once` (1 to 8) allows more. It exits 2 on any wrong PASS.
-
-### Honest results
-
-- **The browser measures, the AI plans.** Words on the page, the address, the title, an element, a count, a control's state or a field's value. The AI never decides a measured check.
-- **Judged checks are labelled.** When nothing measured fits, a separate AI sees only the final screen. Its "holds" must quote the page, and the result says "judged by AI" everywhere. `--measured-only` turns it off.
-- **The judge is asked twice.** A judgement counts only when both answers agree; otherwise NOT SURE.
-- **A judge's "fails" counts as a FAIL only when it quotes the page.**
-- **NOT CHECKED.** Each thing the goal says must be true is tied to a measured check. One that nothing measures shows as NOT CHECKED, and the test ends at most NOT SURE.
-- **Whole-list claims** ("the cheapest", "the newest", "more than any other") are measured like "every": one item being shown proves nothing.
-- **Every-item checks on a long list** are measured item by item.
-- **What the page really shows is read:** text inside shadow roots, a table named only by the page title, units spelt another way, and caption rows.
-- **Same-site frames.** Text in a same-site frame leaves an outcome unmeasured, never counted against it.
-- **Numbers are matched whole,** so "2.7" is never found in "2.7.18". A price limit works with no currency sign.
-- **Lists are read where the goal means them,** outside menus, side panels and footers unless the goal says so.
-- **Redirects.** A page that redirects by script gets the same verdict whether the check is its address or its heading.
-- **A change has to be kept.** After something is made, changed or deleted, the page is opened again in a fresh browser. A change sent to a server and gone on the reload is NOT SURE, never a pass.
-- **BLOCKED, not FAIL, when the site refuses.** A step's own page answering 403 or 429, or a consent wall it couldn't answer "no" to, ends BLOCKED. That says nothing about the site working.
-- **Checks that prove nothing are sent back.** A check that already holds on the start page, or repeats words the step typed, is flagged.
-- **Made-up values are said.** A value that isn't in your goal, steps or a `--var` is marked "made-up". A password, a code or card details are never made up.
-
-### Coding agents and MCP
-
-- **An MCP server.** `npx contextmachines mcp` gives Claude Code, Codex, Cursor or any MCP client five tools: `suggest_tasks`, `run_test`, `run_saved`, `get_result` and `list_tests`. Tests run signed out, one at a time, and only verdicts, reasons and paths come back.
-- **`init` sets it up** for Claude Code, Cursor and Codex, with a skill file that tells the agent how to test and never to call a flow working without a PASS.
-- **`--json`** prints a result for an agent to read, with progress on stderr.
-- **`learn`** walks your own app like a new user and writes `FIX.md`: problems it proved, and predictions marked as such, each with a file and line where it can find one. It answers saves in the browser.
-- **`diff`** compares two `learn` runs: what a change did to the product.
-- **Tests in code.** `contextmachines/sdk` mixes your own Playwright steps with agent steps, with the same checks and safety stops.
-
-### CI
-
-- **`action/ci`** replays saved tests on every pull request or preview, with no AI for a replay. It writes JUnit and the job summary, keeps one comment up to date and sets a commit status.
-- **`action`** learns the app before and after a pull request and keeps one comment saying what changed.
-- **Any other CI:** `npx contextmachines test --ai none --junit results.xml`.
-- **A spend cap.** `--max-tokens` and `--max-usd`. In CI, an AI billed per token with no cap is refused before the run starts.
-- **Exit codes** a pipeline can gate on: 0 pass, 1 fail, 3 couldn't run, 4 blocked or not sure.
+A wrong PASS (saying something works when it doesn't) is the number that must stay at 0. NOT SURE is never counted as right.
 
 ### Safety and privacy
 
+- **Signed out by default.** It signs in only with `--as` and a test account you set up, or, for `test` on your own local or test host, when the goal names a test account from contextmachines.config.json.
 - **It stays on the site it starts on.**
-- **It never pays, buys, sends, posts, subscribes or deletes on a real site.** That step ends BLOCKED, and there is no flag to allow it. A few stops lift on your own local or test host when the goal asks.
-- **Test payments only with `--pay`,** in a provider's test mode, on a host you've marked as yours.
-- **Bot checks and CAPTCHAs are never answered.** The test ends BLOCKED.
-- **Secrets stay hidden.** Values passed by name are typed into the page, drawn as dots on screen and in the video, and never sent to the AI or saved ([PRIVACY.md](https://github.com/hughhellings/contextmachines/blob/main/PRIVACY.md) has the limits).
-- **Page text is untrusted.** It reaches the AI marked as page data, and a page that talks to the judge is never believed.
+- **It never pays, buys, sends, posts, subscribes or deletes on a real site.** That step ends BLOCKED, and there is no flag to allow it. A few stops lift on your own local or test host when the goal asks. Test payments only with `--pay`, in a provider's test mode, on a host you've marked as yours.
+- **Bot checks and CAPTCHAs are never answered.** It stops and says the site didn't let it in.
+- **Personal data is masked,** and values passed by name are typed into the page, drawn as dots on screen and in the video, and never sent to the AI or saved ([PRIVACY.md](https://github.com/hughhellings/contextmachines/blob/main/PRIVACY.md) has the limits).
+- **Page text is untrusted.** It reaches the AI marked as page data.
 - **No telemetry and no account.** It connects only to the site, the AI you chose, a webhook you set, and the one-time browser download.

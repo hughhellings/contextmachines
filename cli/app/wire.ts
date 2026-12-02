@@ -572,7 +572,7 @@ export function createApp(host: AppHost, opts: AppOptions = {}) {
         host.emit({ type: "phase", words: "Asking the AI for tests" });
         tasks = await suggestTasks(timedAi(ai, [], Date.now()), look, r.goals);
       } catch (error) {
-        failed = job.abort.signal.aborted ? "Stopped." : error instanceof BotWalled ? `${error.check} stands in front of the site, so nothing was suggested. Context Machines never answers a bot check.` : host.mask(error instanceof Error ? error.message.split("\n")[0]! : String(error));
+        failed = job.abort.signal.aborted ? "Stopped." : error instanceof BotWalled ? (error.blockPage ? host.mask(error.message) : `${error.check} stands in front of the site, so nothing was suggested. Context Machines never answers a bot check.`) : host.mask(error instanceof Error ? error.message.split("\n")[0]! : String(error));
       }
     });
     await j.done;

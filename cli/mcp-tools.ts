@@ -11,7 +11,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { a11ySummary, type A11yResult } from "../packages/scanner/src/tester/a11y.ts";
+import { ACT_WORDS, answerShapeOf, questionOf } from "../packages/scanner/src/tester/answer.ts";
+import { taskByCode } from "../packages/scanner/src/tester/goalline.ts";
 import { hostSlug, listSaved, readSaved, savedForHost } from "../packages/scanner/src/tester/cache.ts";
+import { guideGoal, listGuides, loneWord } from "./guide-command.ts";
 import { projectIdentity } from "./init.ts";
 import { publicUrl, redact } from "./report.ts";
 import { TEST_EXIT_MEANINGS } from "./test-command.ts";
@@ -26,6 +29,7 @@ export const GOAL_MAX = 500;
 export const URL_MAX = 2000;
 
 const URL_PROP = { type: "string", minLength: 1, maxLength: URL_MAX, description: "The page to start on: an http:// or https:// address." };
+const AS_WRITTEN_PROP = { type: "boolean", description: "Run it exactly as written. Otherwise a goal in casual words is read once into a plain line first, and the result says how it was read (readAs)." };
 
 /** The tools, as tools/list gives them. */
 export const TOOLS = [
@@ -45,8 +49,25 @@ export const TOOLS = [
       properties: {
         goal: { type: "string", minLength: 1, maxLength: GOAL_MAX, description: "What a person would do, in a sentence, like \"Search for headphones and open the first result\"." },
         url: URL_PROP,
+        as_written: AS_WRITTEN_PROP,
       },
       required: ["goal", "url"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: "ask_site",
+    title: "Ask a website a question",
+    description: "Ask a website a question (\"how much is the Pro plan?\", \"how do I change my plan?\"), signed out: a real browser goes to the page that shows it. Returns a proven answer with the exact words seen on the page and where, or says it couldn't find it and why. Never guesses: code checks every quote is on the page, beside what was asked, and writes the answer from the page's own words, never the AI's. For \"how do I…\" the answer is the way the browser went. Same rules as run_test: it never pays, buys, sends or signs in, and stays on the site. If it isn't done within 50 seconds you get a run id to pass to get_result. One run at a time.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: { type: "string", minLength: 1, maxLength: GOAL_MAX, description: "The question, in a sentence, like \"How much is the Pro plan?\" or \"How do I export my data?\"." },
+        url: URL_PROP,
+        as_written: AS_WRITTEN_PROP,
+      },
+      required: ["question", "url"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -63,6 +84,35 @@ export const TOOLS = [
     title: "Get a run's result",
     description: "Where a run is: running (with the step it is on), done (its result), or failed (it couldn't run, and why). Runs are kept while the server runs, the last 20.",
     inputSchema: { type: "object", properties: { run: { type: "string", pattern: "^r[0-9]{1,6}$", description: "The run id, like r3." } }, required: ["run"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "write_guide",
+    title: "Write a step-by-step guide for a website",
+    description: "Writes a step-by-step guide (\"how to invite a teammate\") from the live site, signed out: a real browser finds the route and does each step under run_test's rules, then guide.md, guide.html and a photo per step with the control highlighted are written, personal data masked. Returns the guide's Markdown, its verdict (proven; proven up to the last press; walked: every step done and checked but the end page not confirmed, so look at its last photo; or not proven, with why) and the paths. It stops before a last press that can't be taken back (send, invite, delete, pay) and shows it as not pressed. The run is saved as a test. If it isn't done within 50 seconds you get a run id to pass to get_result. One run at a time.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        how: { type: "string", minLength: 1, maxLength: GOAL_MAX, description: "What the guide is for, like \"how to invite a teammate\"." },
+        url: URL_PROP,
+      },
+      required: ["how", "url"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  {
+    name: "check_guide",
+    title: "Check a guide still works",
+    description: "Checks a written guide again on the live site, with no AI: its saved test is replayed. Returns, for each guide, its verdict (still works; still walks, for a walked guide; changed, with a redraft in its draft/ folder and the steps old and new, for a person to accept with `npx contextmachines guide accept <guide>`; broken at step N, with why; not proven; or couldn't check) and the paths. The guide is never overwritten: only its photos and its Proven line are refreshed when it still works. If it isn't done within 50 seconds you get a run id to pass to get_result. One run at a time.",
+    inputSchema: { type: "object", properties: { guide: { type: "string", minLength: 1, maxLength: 200, description: "The guide's folder name, as list_guides gives it (like \"invite-a-teammate\"), or \"all\" for every guide." } }, required: ["guide"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  {
+    name: "list_guides",
+    title: "List the guides",
+    description: "The guides written in this server's folder: title, website, verdict (proven, proven up to the last press, walked or not proven), steps, when it was checked, its last check (still works, still walks, changed, broken…) and the paths to guide.md and guide.html.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -94,6 +144,21 @@ export function argsFor(tool: string, raw: unknown): Record<string, string> {
   }
   if (typeof args.url === "string") out.url = checkUrl(args.url);
   if (typeof args.goal === "string") out.goal = checkGoal(args.goal);
+  if (typeof args.question === "string") out.question = checkQuestion(args.question);
+  if (typeof args.how === "string") {
+    out.how = checkGoal(args.how);
+    // The guide runs guideGoal's words: one word left ("how to 2fa" → "2fa") would be run as a saved test's name.
+    const goal = guideGoal(out.how);
+    if (!goal || loneWord(goal)) throw new ArgError(`Say what the guide is for as a sentence, like "how to invite a teammate" (got "${out.how.slice(0, 60)}").`);
+  }
+  if (typeof args.guide === "string") {
+    const guide = args.guide.trim();
+    // A guide's folder name (or <host>/<name>), never an option or a path out of the guides folder.
+    if (!/^[\w.-]+(?:\/[\w-][\w.-]*)?$/.test(guide) || /^[.-]/.test(guide) || guide.includes("..")) throw new ArgError(`"${guide.slice(0, 60)}" isn't a guide's name: give its folder's name, as list_guides gives it, or "all".`);
+    out.guide = guide;
+  }
+  if (args.as_written !== undefined && typeof args.as_written !== "boolean") throw new ArgError(`${tool} takes as_written as true or false.`);
+  if (args.as_written === true) out.as_written = "true";
   if (typeof args.run === "string") {
     if (!/^r\d{1,6}$/.test(args.run)) throw new ArgError(`"${args.run.slice(0, 20)}" isn't a run id: they look like r3.`);
     out.run = args.run;
@@ -128,6 +193,18 @@ export function checkGoal(raw: string): string {
   return goal;
 }
 
+/**
+ * A question as ask_site takes it: never a test. One code reads as a question is taken; one it reads as a task, or
+ * that names what the tester does or sees happen ("Is the button visible?"), is refused here. Any other (casual
+ * words: "can u tell me whats the pro price") goes on to the test command, which reads it into its plain line and
+ * stops with "That isn't a question" when the line isn't one (--question).
+ */
+export function checkQuestion(raw: string): string {
+  const question = checkGoal(raw);
+  if (!questionOf(question) && (taskByCode(question) || ACT_WORDS.test(question.toLowerCase()))) throw new ArgError("That isn't a question (how much…, what…, how do I…): use run_test for a test.");
+  return question;
+}
+
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g;
 
@@ -156,6 +233,16 @@ export function meaningOf(exit: unknown): string | undefined {
   return TEST_EXIT_MEANINGS.find(([code]) => code === exit)?.[1];
 }
 
+/**
+ * What a question's exit code means (ask_site): a proven answer only when the page's own words gave one, else not
+ * proven, as ask says it (ask-command.ts askExit). The other codes mean what they mean for a test.
+ */
+export function answerMeaningOf(exit: unknown, answered: boolean): string | undefined {
+  if (exit === 0 && answered) return "ANSWER: proven by the page's own words (they are in quotes)";
+  if (exit === 0 || exit === 1 || exit === 4) return "not proven: no answer the page's own words prove (why says why)";
+  return meaningOf(exit);
+}
+
 const at = (cwd: string, p: unknown) => (typeof p === "string" && p ? resolve(cwd, p) : undefined);
 const defined = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== false)) as T;
 
@@ -175,19 +262,45 @@ function a11yOf(a: unknown): Record<string, unknown> | undefined {
   return defined({ summary: a11ySummary(a as unknown as A11yResult), pages: a.pages, findings: a.findings.filter(isObj).map((f) => defined({ kind: f.kind, what: f.what, wcag: f.wcag, page: f.page })), more: a.more, cut: a.cut, failed: a.failed });
 }
 
+/** Where a run's files are, as absolute paths: never their contents. */
+function filesOf(j: Record<string, unknown>, cwd: string): Record<string, unknown> {
+  const files = isObj(j.files) ? j.files : {};
+  return defined({ report: at(cwd, files.report), result: at(cwd, files.result), video: at(cwd, files.video), saved: at(cwd, files.saved) });
+}
+
+/** A run's answer, only on a PASS: an answer is never handed on from a run that didn't prove it. */
+function answerOf(j: Record<string, unknown>): unknown {
+  return j.verdict === "pass" && isObj(j.answer) ? j.answer : undefined;
+}
+
+/** What a find ended on, only on a PASS: never handed on from a run that didn't prove it. */
+function foundOf(j: Record<string, unknown>): unknown {
+  return j.verdict === "pass" && isObj(j.found) ? j.found : undefined;
+}
+
 /** One test's result (test "<goal>" --json): the verdict, the steps and where its files are. */
 export function shapeTest(j: Record<string, unknown>, cwd: string): Record<string, unknown> {
-  const files = isObj(j.files) ? j.files : {};
   return clean(defined({
     verdict: j.verdict, exit: j.exit, meaning: meaningOf(j.exit),
-    goal: j.goal, url: j.url, endUrl: j.endUrl,
+    goal: j.goal, typedGoal: j.typedGoal, readAs: j.readAs, url: j.url, endUrl: j.endUrl,
     replay: j.replay === true ? true : undefined,
     passed: j.passed, stepCount: Array.isArray(j.steps) ? j.steps.length : undefined,
     steps: Array.isArray(j.steps) ? j.steps.filter(isObj).map(stepOf) : [],
     stopped: j.stopped, botWall: j.botWall, startWarning: j.startWarning,
     judged: j.judged, accessibility: a11yOf(j.accessibility),
+    question: j.question, answer: answerOf(j), answerMiss: j.answerMiss, found: foundOf(j),
     friction: Array.isArray(j.friction) ? j.friction.slice(0, 30) : [],
-    files: defined({ report: at(cwd, files.report), result: at(cwd, files.result), video: at(cwd, files.video), saved: at(cwd, files.saved) }),
+    files: filesOf(j, cwd),
+  })) as Record<string, unknown>;
+}
+
+/** A question's run (ask_site): the answer with the page's words that prove it, or why there is none. */
+export function shapeAnswer(j: Record<string, unknown>, cwd: string): Record<string, unknown> {
+  const shape = answerShapeOf(j as unknown as Parameters<typeof answerShapeOf>[0]);
+  return clean(defined({
+    ...shape, exit: j.exit, meaning: answerMeaningOf(j.exit, shape.answer !== null),
+    typedGoal: j.typedGoal, readAs: j.readAs,
+    files: filesOf(j, cwd),
   })) as Record<string, unknown>;
 }
 
@@ -209,7 +322,7 @@ export function shapeSuite(j: Record<string, unknown>, cwd: string): Record<stri
           // The run's own result, written masked by the run: its steps, and its video.
           const r = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
           steps = Array.isArray(r.steps) ? r.steps.filter(isObj).map(stepOf) : undefined;
-          more = defined({ endUrl: r.endUrl, botWall: r.botWall, stopped: r.stopped, judged: r.judged, accessibility: a11yOf(r.accessibility), video: typeof r.video === "string" ? join(dirname(resultFile), basename(r.video)) : undefined });
+          more = defined({ endUrl: r.endUrl, botWall: r.botWall, stopped: r.stopped, judged: r.judged, accessibility: a11yOf(r.accessibility), answer: answerOf(r), answerMiss: r.answerMiss, found: foundOf(r), video: typeof r.video === "string" ? join(dirname(resultFile), basename(r.video)) : undefined });
         } catch {
           // a result that can't be read: its verdict is still said
         }
@@ -217,7 +330,7 @@ export function shapeSuite(j: Record<string, unknown>, cwd: string): Record<stri
       return defined({
         name: t.name, verdict: t.verdict, url: t.url, passed: t.passed, stepCount: t.steps, healed: t.healed || undefined, draft: t.draft,
         error: t.error, why: t.why, endUrl: more.endUrl, botWall: more.botWall, stopped: more.stopped, judged: more.judged, accessibility: more.accessibility,
-        steps, friction: Array.isArray(t.friction) ? t.friction.slice(0, 30) : undefined,
+        answer: more.answer, answerMiss: more.answerMiss, found: more.found, steps, friction: Array.isArray(t.friction) ? t.friction.slice(0, 30) : undefined,
         files: defined({ saved: at(cwd, t.file), report, result: resultFile && existsSync(resultFile) ? resultFile : undefined, video: more.video }),
       });
     }),
@@ -233,6 +346,44 @@ export function shapeSuggest(j: Record<string, unknown>, cwd: string): Record<st
     suggested: at(cwd, j.suggested),
     next: tasks.length ? "Run one with run_test, its goal and this url." : undefined,
   })) as Record<string, unknown>;
+}
+
+/** A guide's run (guide … --json): its verdict, its Markdown (masked by the guide writer) and where its files are. Never a typed value. */
+export function shapeGuide(j: Record<string, unknown>, cwd: string): Record<string, unknown> {
+  const files = isObj(j.files) ? j.files : {};
+  const shaped = clean(defined({
+    verdict: j.verdict, exit: j.exit, stoppedBefore: j.stoppedBefore, status: j.status, why: j.why,
+    title: j.title, url: j.url, steps: j.steps,
+    files: defined({ html: at(cwd, files.html), md: at(cwd, files.md), json: at(cwd, files.json), dir: at(cwd, files.dir), test: at(cwd, files.test), report: at(cwd, files.report) }),
+  })) as Record<string, unknown>;
+  // The Markdown whole (it is the guide), cleaned like every other string.
+  const markdown = typeof j.markdown === "string" ? clean(j.markdown, 20_000) : undefined;
+  // Proven or not, and walked or not, are always said, false too.
+  return { ...shaped, proven: j.proven === true, walked: j.walked === true, ...(markdown ? { markdown } : {}) };
+}
+
+/** A guide check (guide check … --json): each guide's verdict, the steps that changed and its paths. Never a typed value. */
+export function shapeGuideCheck(j: Record<string, unknown>, cwd: string): Record<string, unknown> {
+  const guides = Array.isArray(j.guides) ? j.guides.filter(isObj) : [];
+  return clean(defined({
+    exit: j.exit,
+    summary: isObj(j.summary) ? j.summary : undefined,
+    guides: guides.slice(0, 200).map((g) => {
+      const files = isObj(g.files) ? g.files : {};
+      return defined({
+        guide: g.guide, host: g.host, title: g.title, verdict: g.verdict, says: g.says, level: g.level, at: g.at, why: g.why, checkedAt: g.checkedAt,
+        diff: Array.isArray(g.diff) ? g.diff.filter((l) => typeof l === "string").slice(0, 60) : undefined,
+        files: defined({ html: at(cwd, files.html), md: at(cwd, files.md), dir: at(cwd, files.dir), draft: at(cwd, files.draft), report: at(cwd, files.report) }),
+        next: g.verdict === "changed" ? `A person reads the redraft, then: npx contextmachines guide accept ${String(g.guide)}` : undefined,
+      });
+    }),
+  })) as Record<string, unknown>;
+}
+
+/** The guides in `outDir` (guide-command.ts listGuides). */
+export function listGuidesShape(outDir: string): Record<string, unknown> {
+  const guides = listGuides(outDir);
+  return clean(defined({ folder: join(outDir, "guides"), count: guides.length, guides: guides.slice(0, 200) })) as Record<string, unknown>;
 }
 
 /** The saved tests in `testsDir`; a file that can't be read is left out and counted. */

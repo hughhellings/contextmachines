@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { checkGoal, checkUrl, clean, shapeTest, UNTRUSTED } from "./mcp-tools.ts";
+import { answerMeaningOf, argsFor, checkGoal, checkQuestion, checkUrl, clean, shapeSuite, shapeTest, UNTRUSTED } from "./mcp-tools.ts";
 import { MCP_PROTOCOLS, serveMcp, stepLine, type ChildLike, type McpSettings } from "./mcp.ts";
 import { startFixtureSite, type FixtureSite } from "./bench/site.ts";
 
@@ -125,11 +125,11 @@ describe("mcp: the protocol", () => {
     assert.equal(h.lines.length, 3, "the notification got no answer");
   });
 
-  it("lists five tools, each with an object schema that takes no other keys", async () => {
+  it("lists nine tools, each with an object schema that takes no other keys", async () => {
     const h = harness();
     h.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const { tools } = (await h.answer(1)).result;
-    assert.deepEqual(tools.map((t: { name: string }) => t.name), ["suggest_tasks", "run_test", "run_saved", "get_result", "list_tests"]);
+    assert.deepEqual(tools.map((t: { name: string }) => t.name), ["suggest_tasks", "run_test", "ask_site", "run_saved", "get_result", "write_guide", "check_guide", "list_guides", "list_tests"]);
     for (const t of tools) {
       assert.equal(t.inputSchema.type, "object");
       assert.equal(t.inputSchema.additionalProperties, false);
@@ -138,6 +138,9 @@ describe("mcp: the protocol", () => {
     const runTest = tools.find((t: { name: string }) => t.name === "run_test");
     assert.deepEqual(runTest.inputSchema.required, ["goal", "url"]);
     assert.equal(runTest.inputSchema.properties.goal.maxLength, 500);
+    const askSite = tools.find((t: { name: string }) => t.name === "ask_site");
+    assert.deepEqual(askSite.inputSchema.required, ["question", "url"]);
+    assert.match(askSite.description, /Never guesses/);
     await h.close();
   });
 
@@ -330,6 +333,120 @@ describe("mcp: runs", () => {
   });
 });
 
+const ANSWER_RESULT = {
+  ok: true, exit: 0, goal: "How much is the Pro plan?", url: "http://localhost:9/", verdict: "pass", passed: 1, ms: 900, startedAt: "", actions: 1, friction: [], endUrl: "http://localhost:9/pricing",
+  question: { kind: "fact", subject: ["pro"] },
+  answer: { kind: "fact", text: "The Pro plan is £29 a month.", quotes: [{ text: "Pro £29 /month", url: "http://localhost:9/pricing" }], url: "http://localhost:9/pricing" },
+  steps: [{ n: 1, title: "Open Pricing", intent: "Open the pricing page", check: { kind: "text_visible", text: "Pro" }, verdict: "passed", actions: [], ms: 500, at: 0 }],
+  files: { result: "contextmachines/runs/how-much-is-the-pro-plan/x/result.json", report: "contextmachines/runs/how-much-is-the-pro-plan/x/report.html", video: "contextmachines/runs/how-much-is-the-pro-plan/x/video.webm", saved: "contextmachines/tests/localhost-9/how-much-is-the-pro-plan.json" },
+};
+const MISS = "the answer says \"£35\", which isn't in the quote beside \"Pro\"";
+const MISS_RESULT = { ...ANSWER_RESULT, exit: 4, verdict: "not_sure", passed: 0, answerMiss: MISS, steps: [{ ...ANSWER_RESULT.steps[0]!, verdict: "not_sure", reason: `Couldn't find the answer on the page it reached (${MISS})` }] };
+
+describe("mcp: ask_site", () => {
+  it("runs the question the way run_test runs a goal, and gives back the answer with the page's words and where", async () => {
+    const h = harness({ settings: { ai: "claude-code", measuredOnly: true } });
+    h.send(call(1, "ask_site", { question: "How much is the Pro plan?", url: "http://localhost:9/" }));
+    await tick();
+    const args = h.children[0]!.args;
+    assert.deepEqual(args.slice(0, 5), ["test", "--url", "http://localhost:9/", "--signed-out", "--json"]);
+    assert.deepEqual(args.slice(-2), ["--", "How much is the Pro plan?"]);
+    for (const never of ["--var", "--headed", "--no-cache", "--setup"]) assert.ok(!args.includes(never), never);
+    h.children[0]!.finish(ANSWER_RESULT);
+    const r = (await h.answer(1)).result;
+    assert.equal(r.isError, undefined);
+    assert.ok(r.content[0].text.startsWith(UNTRUSTED));
+    const a = r.structuredContent;
+    assert.equal(a.kind, "fact");
+    assert.equal(a.verdict, "pass");
+    assert.equal(a.answer, "The Pro plan is £29 a month.");
+    assert.deepEqual(a.quotes, [{ text: "Pro £29 /month", url: "http://localhost:9/pricing" }]);
+    assert.equal(a.url, "http://localhost:9/pricing");
+    assert.equal(a.why, undefined);
+    assert.match(a.meaning, /^ANSWER: proven by the page's own words/);
+    assert.match(a.untrusted, /website's words/);
+    assert.equal(a.files.saved, join(h.settings.cwd, ANSWER_RESULT.files.saved));
+    await h.close();
+  });
+
+  it("gives no answer when the run couldn't prove one, and says why", async () => {
+    const h = harness();
+    h.send(call(1, "ask_site", { question: "How much is the Pro plan?", url: "http://localhost:9/" }));
+    await tick();
+    h.children[0]!.finish(MISS_RESULT, 4);
+    const a = (await h.answer(1)).result.structuredContent;
+    assert.equal(a.verdict, "not_sure");
+    assert.equal(a.answer, null);
+    assert.deepEqual(a.quotes, []);
+    assert.equal(a.why, MISS);
+    assert.match(a.meaning, /^not proven: no answer the page's own words prove/);
+    assert.doesNotMatch(a.meaning, /safety stop|budget/);
+    assert.ok(!JSON.stringify(a).includes("£29 a month"), "an answer the run didn't prove is never handed on");
+    await h.close();
+  });
+
+  it("says what a question's exit means as ask does: proven only with an answer, else not proven, never a test's words", () => {
+    assert.match(answerMeaningOf(0, true)!, /^ANSWER: proven/);
+    for (const [exit, answered] of [[0, false], [1, false], [4, false], [4, true]] as const) {
+      assert.match(answerMeaningOf(exit, answered)!, /^not proven/, `${exit} ${answered}`);
+      assert.doesNotMatch(answerMeaningOf(exit, answered)!, /safety stop|budget|PASS|FAIL/);
+    }
+    assert.match(answerMeaningOf(3, false)!, /^couldn't run/);
+  });
+
+  it("refuses a goal that isn't a question, and waits its turn while a run runs", async () => {
+    const h = harness({ waitMs: 30 });
+    h.send(call(1, "ask_site", { question: "Open the pricing page and check Pro shows", url: "http://localhost:9/" }));
+    const notAsked = await h.answer(1);
+    assert.equal(notAsked.error.code, -32602);
+    assert.match(notAsked.error.message, /isn't a question.*use run_test/);
+    assert.equal(h.children.length, 0);
+    h.send(call(2, "run_test", { goal: "Open the About page", url: "http://localhost:9/" }));
+    await h.answer(2);
+    h.send(call(3, "ask_site", { question: "How much is the Pro plan?", url: "http://localhost:9/" }));
+    const busy = (await h.answer(3)).result;
+    assert.equal(busy.isError, true);
+    assert.equal(busy.content[0].text, "A test is running (run r1): wait for it with get_result.");
+    assert.equal(h.children.length, 1);
+    h.children[0]!.finish(PASS_RESULT);
+    await h.close();
+  });
+
+  it("takes a question only when the tester reads it as one: a check phrased as a question stays a test", () => {
+    assert.equal(checkQuestion(" how much is their paid plan? "), "how much is their paid plan?");
+    assert.equal(checkQuestion("How do I change my plan?"), "How do I change my plan?");
+    for (const test of ["Can I sign up with email?", "Is the checkout button visible?", "Search for shoes?", "Open the docs"]) assert.throws(() => checkQuestion(test), test);
+  });
+
+  it("a question in casual words goes on to be read into its line; as_written runs it as typed", () => {
+    assert.equal(checkQuestion("is mara quill still working there"), "is mara quill still working there");
+    assert.equal(argsFor("ask_site", { question: "how much is the pro plan pls", url: "https://example.com", as_written: true }).as_written, "true");
+    assert.equal(argsFor("run_test", { goal: "Open the About page", url: "https://example.com", as_written: false }).as_written, undefined);
+    assert.throws(() => argsFor("run_test", { goal: "Open the About page", url: "https://example.com", as_written: "yes" }), /true or false/);
+  });
+
+  it("run_test and run_saved carry a run's answer when it passed, and never one from a run that didn't", () => {
+    const passed = shapeTest(ANSWER_RESULT, "/tmp");
+    assert.deepEqual(passed.answer, ANSWER_RESULT.answer);
+    assert.deepEqual(passed.question, ANSWER_RESULT.question);
+    const missed = shapeTest(MISS_RESULT, "/tmp");
+    assert.equal(missed.answer, undefined);
+    assert.equal(missed.answerMiss, MISS);
+    assert.equal(shapeTest(PASS_RESULT, "/tmp").answer, undefined, "a test that isn't a question has no answer field");
+    const out = mkdtempSync(join(tmpdir(), "cm-mcp-"));
+    mkdirSync(join(out, "runs", "a"), { recursive: true });
+    mkdirSync(join(out, "runs", "b"), { recursive: true });
+    writeFileSync(join(out, "runs", "a", "result.json"), JSON.stringify(ANSWER_RESULT));
+    writeFileSync(join(out, "runs", "b", "result.json"), JSON.stringify(MISS_RESULT));
+    const suite = shapeSuite({ exit: 4, summary: { tests: 2, passed: 1 }, tests: [{ name: "a", verdict: "pass", report: "runs/a/report.html" }, { name: "b", verdict: "not_sure", report: "runs/b/report.html" }] }, out);
+    const [a, b] = suite.tests as Record<string, unknown>[];
+    assert.deepEqual(a!.answer, ANSWER_RESULT.answer);
+    assert.equal(b!.answer, undefined);
+    assert.equal(b!.answerMiss, MISS);
+    rmSync(out, { recursive: true, force: true });
+  });
+});
+
 describe("mcp: arguments and what comes back", () => {
   it("gives the accessibility scan as one sentence first, then its findings", () => {
     const shaped = shapeTest({ verdict: "pass", exit: 0, steps: [], accessibility: { pages: 2, paths: ["/", "/a"], ms: [3, 4], findings: [{ kind: "no_name", what: "button", wcag: "WCAG 4.1.2", page: "/a" }], more: [{ page: "/a", kind: "no_name", n: 2 }] } }, "/tmp");
@@ -502,7 +619,7 @@ describe("mcp: over real stdio, against the local fixture site", () => {
     const init = await s.ask(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "script", version: "1" } });
     assert.equal(init.result.serverInfo.name, "contextmachines");
     s.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-    assert.equal((await s.ask(2, "tools/list")).result.tools.length, 5);
+    assert.equal((await s.ask(2, "tools/list")).result.tools.length, 9);
     const list = (await s.ask(3, "tools/call", { name: "list_tests", arguments: {} })).result.structuredContent;
     assert.equal(list.count, 1);
     assert.equal(list.tests[0].goal, "Open the About page");
@@ -559,5 +676,145 @@ describe("mcp: over real stdio, against the local fixture site", () => {
     } finally {
       s.child.kill("SIGKILL");
     }
+  });
+});
+
+describe("mcp: write_guide and list_guides", () => {
+  const GUIDE = {
+    ok: true, exit: 0, verdict: "proven up to the last press", proven: false, stoppedBefore: 2, status: "Proven up to step 2 on 1 December 2026: step 2 not pressed",
+    why: "it stopped before pressing Send invite", title: "How to invite a teammate", url: "http://localhost:9/", steps: 2,
+    markdown: "# How to invite a teammate\n\n1. Type {email} in **Email**.\n2. Press **Send invite** (not pressed).\n",
+    files: { dir: "contextmachines/guides/localhost-9/invite-a-teammate", html: "contextmachines/guides/localhost-9/invite-a-teammate/guide.html", md: "contextmachines/guides/localhost-9/invite-a-teammate/guide.md", json: "contextmachines/guides/localhost-9/invite-a-teammate/guide.json", test: "contextmachines/tests/localhost-9/invite-a-teammate.json", report: "contextmachines/runs/invite-a-teammate/x/report.html" },
+  };
+  it("runs the guide command signed out, the words after --, and hands back its Markdown, verdict and paths", async () => {
+    const h = harness();
+    h.send(call(1, "write_guide", { how: "how to invite a teammate", url: "http://localhost:9/" }));
+    await tick();
+    const args = h.children[0]!.args;
+    assert.deepEqual(args.slice(0, 4), ["guide", "--url", "http://localhost:9/", "--json"]);
+    assert.deepEqual(args.slice(-2), ["--", "how to invite a teammate"]);
+    assert.ok(!args.includes("--as"), "never signed in");
+    assert.equal(args[args.indexOf("--dir") + 1], h.settings.outDir);
+    h.children[0]!.finish(GUIDE);
+    const r = (await h.answer(1)).result;
+    assert.ok(r.content[0].text.startsWith(UNTRUSTED));
+    const s = r.structuredContent;
+    assert.equal(s.verdict, "proven up to the last press");
+    assert.equal(s.proven, false);
+    assert.equal(s.stoppedBefore, 2);
+    assert.equal(s.markdown, GUIDE.markdown);
+    assert.equal(s.files.md, join(h.settings.cwd, GUIDE.files.md));
+    assert.equal(s.files.html, join(h.settings.cwd, GUIDE.files.html));
+    await h.close();
+  });
+  it("the server's --measured-only goes to the guide's run too; not when it isn't on", async () => {
+    for (const measuredOnly of [true, false]) {
+      const h = harness({ settings: { measuredOnly } });
+      h.send(call(1, "write_guide", { how: "how to invite a teammate", url: "http://localhost:9/" }));
+      await tick();
+      const args = h.children[0]!.args;
+      assert.equal(args.includes("--measured-only"), measuredOnly);
+      assert.deepEqual(args.slice(-2), ["--", "how to invite a teammate"]);
+      h.children[0]!.finish(GUIDE);
+      await h.answer(1);
+      await h.close();
+    }
+  });
+  it("a long Markdown is kept whole; control characters are taken out", async () => {
+    const h = harness();
+    h.send(call(1, "write_guide", { how: "how to invite a teammate", url: "http://localhost:9/" }));
+    await tick();
+    const long = `# Guide\n${"1. Click the **Next** button.\n".repeat(100)}\u0007`;
+    h.children[0]!.finish({ ...GUIDE, markdown: long });
+    const s = (await h.answer(1)).result.structuredContent;
+    assert.equal(s.markdown.length, long.length);
+    assert.ok(!s.markdown.includes("\u0007"));
+    await h.close();
+  });
+  it("checks its arguments: a sentence and an address, nothing else", async () => {
+    assert.throws(() => argsFor("write_guide", { how: "invite", url: "http://localhost:9/" }), /as a sentence/);
+    // One word once "how to" is taken off would be run as a saved test's name.
+    for (const how of ["how to 2fa", "How do I export.json?"]) assert.throws(() => argsFor("write_guide", { how, url: "http://localhost:9/" }), /as a sentence/, how);
+    assert.throws(() => argsFor("write_guide", { how: "how to invite a teammate" }), /needs url/);
+    assert.throws(() => argsFor("write_guide", { how: "how to invite a teammate", url: "http://localhost:9/", as: "admin" }), /doesn't take "as"/);
+    assert.deepEqual(argsFor("write_guide", { how: " how to invite a teammate ", url: "http://localhost:9/" }), { url: "http://localhost:9/", how: "how to invite a teammate" });
+  });
+  it("list_guides gives each guide's last check, when it has one", async () => {
+    const out = mkdtempSync(join(tmpdir(), "cm-mcp-guides-"));
+    const dir = join(out, "guides", "localhost-9", "invite-a-teammate");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "guide.json"), JSON.stringify({ goal: "How to invite a teammate", url: "http://localhost:9/", host: "localhost:9", verdict: "pass", proven: true, status: "Proven on 1 December 2026", checkedAt: "2026-12-01T12:00:00.000Z", steps: [{ n: 1 }] }));
+    writeFileSync(join(dir, "check.json"), JSON.stringify({ verdict: "broken", says: "broken at step 2", checkedAt: "2026-12-02T12:00:00.000Z" }));
+    const h = harness({ outDir: out });
+    h.send(call(1, "list_guides"));
+    const s = (await h.answer(1)).result.structuredContent;
+    assert.deepEqual({ ...s.guides[0].lastCheck }, { verdict: "broken", says: "broken at step 2", checkedAt: "2026-12-02T12:00:00.000Z" });
+    await h.close();
+    rmSync(out, { recursive: true, force: true });
+  });
+  it("list_guides lists what is in the guides folder, by its guide.json", async () => {
+    const out = mkdtempSync(join(tmpdir(), "cm-mcp-guides-"));
+    const dir = join(out, "guides", "localhost-9", "invite-a-teammate");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "guide.json"), JSON.stringify({ goal: "How to invite a teammate", url: "http://localhost:9/", host: "localhost:9", verdict: "pass", proven: true, status: "Proven on 1 December 2026", checkedAt: "2026-12-01T12:00:00.000Z", steps: [{ n: 1 }, { n: 2 }] }));
+    mkdirSync(join(out, "guides", "localhost-9", "half-written"), { recursive: true });
+    const h = harness({ outDir: out });
+    h.send(call(1, "list_guides"));
+    const s = (await h.answer(1)).result.structuredContent;
+    assert.equal(s.count, 1);
+    assert.deepEqual({ ...s.guides[0] }, { title: "How to invite a teammate", host: "localhost:9", verdict: "proven", status: "Proven on 1 December 2026", steps: 2, checkedAt: "2026-12-01T12:00:00.000Z", dir, html: join(dir, "guide.html"), md: join(dir, "guide.md") });
+    await h.close();
+    rmSync(out, { recursive: true, force: true });
+  });
+});
+
+describe("mcp: check_guide", () => {
+  const CHECKED = {
+    ok: false, exit: 4,
+    summary: { checked: 2, works: 1, changed: 1, broken: 0, notProven: 0, couldNot: 0 },
+    guides: [
+      { guide: "invite-a-teammate", host: "localhost:9", title: "How to invite a teammate", verdict: "still works", says: "still works up to step 2", exit: 0, checkedAt: "2026-12-01T12:00:00.000Z", files: { dir: "contextmachines/guides/localhost-9/invite-a-teammate", html: "contextmachines/guides/localhost-9/invite-a-teammate/guide.html", md: "contextmachines/guides/localhost-9/invite-a-teammate/guide.md" } },
+      { guide: "show-the-members", host: "localhost:9", title: "How to show the members", verdict: "changed", says: "changed", exit: 4, checkedAt: "2026-12-01T12:00:00.000Z", diff: ["- 2. Click the **Show members** button", "+ 2. Click the **View members** button"], value: "jane@acme.com", files: { dir: "contextmachines/guides/localhost-9/show-the-members", html: "contextmachines/guides/localhost-9/show-the-members/guide.html", md: "contextmachines/guides/localhost-9/show-the-members/guide.md", draft: "contextmachines/guides/localhost-9/show-the-members/draft", report: "contextmachines/runs/show-the-members/x/report.html" } },
+    ],
+  };
+  it("runs guide check with no AI, the name after --, and hands back each verdict, the steps that changed and the paths", async () => {
+    const h = harness({ settings: { ai: "claude-code" } });
+    h.send(call(1, "check_guide", { guide: "show-the-members" }));
+    await tick();
+    const args = h.children[0]!.args;
+    assert.deepEqual(args.slice(0, 3), ["guide", "check", "--json"]);
+    assert.deepEqual(args.slice(-2), ["--", "show-the-members"]);
+    assert.equal(args[args.indexOf("--dir") + 1], h.settings.outDir);
+    assert.ok(!args.includes("--ai"), "no AI: a check of a site that hasn't changed costs nothing");
+    h.children[0]!.finish(CHECKED, 4);
+    const r = (await h.answer(1)).result;
+    assert.ok(r.content[0].text.startsWith(UNTRUSTED));
+    const s = r.structuredContent;
+    assert.equal(s.exit, 4);
+    assert.deepEqual(s.guides.map((g: { verdict: string }) => g.verdict), ["still works", "changed"]);
+    assert.equal(s.guides[0].says, "still works up to step 2");
+    assert.deepEqual(s.guides[1].diff, CHECKED.guides[1]!.diff);
+    assert.equal(s.guides[1].files.draft, join(h.settings.cwd, CHECKED.guides[1]!.files.draft!));
+    assert.equal(s.guides[1].files.html, join(h.settings.cwd, CHECKED.guides[1]!.files.html));
+    assert.match(s.guides[1].next, /guide accept show-the-members/);
+    assert.ok(!JSON.stringify(r).includes("jane@acme.com"), "only the fields it names: never a raw value");
+    await h.close();
+  });
+  it("\"all\" checks every guide", async () => {
+    const h = harness();
+    h.send(call(1, "check_guide", { guide: "all" }));
+    await tick();
+    const args = h.children[0]!.args;
+    assert.ok(args.includes("--all"));
+    assert.ok(!args.includes("--"));
+    h.children[0]!.finish(CHECKED, 4);
+    await h.answer(1);
+    await h.close();
+  });
+  it("takes a guide's folder name only: never an option or a path out of the guides folder", () => {
+    for (const guide of ["--all", "../tests", "a b", "-x", "x/../y", "/etc"]) assert.throws(() => argsFor("check_guide", { guide }), /isn't a guide's name/, guide);
+    assert.throws(() => argsFor("check_guide", {}), /needs guide/);
+    assert.deepEqual(argsFor("check_guide", { guide: " show-the-members " }), { guide: "show-the-members" });
+    assert.deepEqual(argsFor("check_guide", { guide: "localhost-9/show-the-members" }), { guide: "localhost-9/show-the-members" });
   });
 });

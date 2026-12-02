@@ -75,7 +75,7 @@ Every item's evidence and instruction are in `FIX.md`; hand it to your coding ag
 **With `init`.** `npx contextmachines init` sets the folder up once, and then plain `npx contextmachines learn` is enough. It works your project out: which app, how it starts, where it's running, how people sign in, and which AI reads it.
 
 - If the app isn't running, it offers to start it, and stops it again afterwards.
-- It asks whether your AI may read your code, which is how screens behind a sign-in get mapped.
+- Reading your code, which is how screens behind a sign-in get mapped, takes `learn --code`: it is never assumed.
 - It lists exactly which files it will change and asks first.
 - On a local app a stand-in user usually gets past the sign-in for you; anywhere else, you sign in once yourself in a browser window with `--login` ([Behind a sign-in](#behind-a-sign-in)).
 
@@ -135,7 +135,7 @@ It isn't a replacement for your tests. It's the new user you don't have, before 
 
 On a local address, nobody has to sign in. As soon as a look through the public pages shows a sign-in in the way, `learn` carries on by itself, while it goes on pressing through the public pages in a browser of their own:
 
-1. **It reads your code**, if you said yes at `init` (or pass `--code`). Your AI lists the screens and actions behind the sign-in. Each claim has to cite a real line of code to be kept.
+1. **It reads your code**, if you pass `--code` (or said yes to it before). Your AI lists the screens and actions behind the sign-in. Each claim has to cite a real line of code to be kept.
 2. **It walks those screens as a stand-in user with made-up data.** The browser is told it has a user, and every data call is answered in the browser, with rows your AI made up or an empty result.
 
 ```text

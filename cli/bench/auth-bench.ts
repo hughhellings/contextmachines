@@ -16,7 +16,7 @@
  * au-oauth-handoff and au-oauth-popup (a provider's page reached, nothing typed there).
  */
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser } from "playwright";
 import { readSaved, writeSaved } from "../../packages/scanner/src/tester/cache.ts";
@@ -29,6 +29,7 @@ import { accountResolver, createdAccounts, fileStore, markMine, markSignInOk, ow
 import { authFiles, leakHits, placesIn, type Place } from "../leak.ts";
 import { ensureSession, runSignedIn, signedInCheckFor, type SessionNeed, type SessionResult } from "../signin.ts";
 import { startAuthSite } from "./auth-site.ts";
+import { modeOk } from "./modes.ts";
 
 export interface AuthTask {
   id: string;
@@ -174,12 +175,12 @@ async function sessionWorks(browser: Browser, path: string, url: string): Promis
   }
 }
 
-const modeOf = (p: string) => statSync(p).mode & 0o777;
+/** .auth is 0o700 and every file in it 0o600 (on Windows, which has no file modes, see modes.ts). */
 function modesOk(outDir: string): boolean {
   const auth = join(outDir, ".auth");
   if (!existsSync(auth)) return true;
-  if (modeOf(auth) !== 0o700) return false;
-  return placesIn(auth).every((f) => modeOf(join(auth, f.where)) === 0o600);
+  if (!modeOk(auth, 0o700)) return false;
+  return placesIn(auth).every((f) => modeOk(join(auth, f.where), 0o600));
 }
 
 /** One task, start to end: its own fixture site (so counts are its own), its own output folder. */

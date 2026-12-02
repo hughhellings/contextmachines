@@ -12,7 +12,8 @@
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import path, { isAbsolute, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { colors, colorWanted, columnsOf, cut, duration, safe, type Colors } from "./term.ts";
 
 export interface Case {
@@ -425,10 +426,11 @@ export function scorecardLines(card: Scorecard, c: Colors, shown: (p: string) =>
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 /** A link to a run's file from the scorecard's folder: relative where it's inside, a file: address otherwise. */
-const hrefFrom = (dir: string, p: string) => {
-  const near = relative(dir, p);
-  if (near && !near.startsWith("..") && !isAbsolute(near)) return near.split(sep).map(encodeURIComponent).join("/");
-  return `file://${p.split(sep).map(encodeURIComponent).join("/")}`;
+export const hrefFrom = (dir: string, p: string, P: typeof path = path) => {
+  const near = P.relative(dir, p);
+  if (near && near !== ".." && !near.startsWith(`..${P.sep}`) && !P.isAbsolute(near)) return near.split(P.sep).map(encodeURIComponent).join("/");
+  // file:///D:/runs/x/report.html on Windows (the drive is no host), file:///r/x/report.html elsewhere.
+  return pathToFileURL(P.resolve(p), { windows: P === path.win32 }).href;
 };
 
 /** scorecard.html: plain and readable, the counts then a row per case with links to its report and video. */

@@ -269,12 +269,11 @@ describe("review fixes: no wrong PASS from the look around the claim", () => {
       }
     });
   }
-  it("a look card whose check text matches part of a longer number (296 in 2960): a judge is still asked, never a PASS (a trap)", async () => {
+  it("a look card whose check text is part of a longer number (296 in 2960): the words aren't held whole, a measured FAIL, never a PASS (a trap)", async () => {
     const goal = "Check the page says the sum raised to date is 296";
     const card: GoalCard = { version: 1, goal, host: "127.0.0.1", actions: [], effect: "look", outcomes: [{ kind: "value", target: "sum raised to date", value: "296" }], tokens: ["296"] };
-    const { r, asked } = await run("/fund-short", look("the sum raised to date is 296"), () => ({ reasoning: "It is 2960, not 296.", evidence: ["The Sum Raised To Date is 2960"], verdict: "fails" }), { goal, card });
-    assert.ok(asked.length > 0, "the judge is asked");
-    assert.notEqual(r.verdict, "pass", why(r));
+    const { r } = await run("/fund-short", look("the sum raised to date is 296"), () => ({ reasoning: "It is 2960, not 296.", evidence: ["The Sum Raised To Date is 2960"], verdict: "fails" }), { goal, card });
+    assert.equal(r.verdict, "fail", why(r));
   });
   it("the targeted look after the strict judge is asked as strictly: an empty reviews block never PASSes (a trap)", async () => {
     const goal = "The Ember Kettle page shows its reviews";
