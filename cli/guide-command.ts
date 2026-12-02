@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { cpSync, existsSync, readdirSync, readFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { hostSlug, readSaved, slugOf } from "../packages/scanner/src/tester/cache.ts";
 import { fenceRoute, routeLines } from "../packages/scanner/src/tester/knownroute.ts";
@@ -32,7 +32,7 @@ import { finalStop, guideMarkdown, walkedOf, writeGuide, type Guide, type Painte
 import { publicUrl, redact, startUrl } from "./report.ts";
 import { liveWanted } from "./run-screen.ts";
 import { colors, colorWanted, safe, type Colors } from "./term.ts";
-import { defaultOut, underHome } from "./where.ts";
+import { defaultOut, nearPath, underHome } from "./where.ts";
 
 export const GUIDE_ABOUT =
   "Writes a step-by-step guide for your app from the live site, and proves it there: a real browser finds the route and does each step, under the same rules as test. You get guide.md, guide.html (one file, works offline) and a photo per step with the control to press highlighted, with personal data masked. It says \"Proven on <date>\" only when every step ran and its checks were measured, and the end page was confirmed; \"Walked on <date>\" when every step was done and checked but the end page wasn't confirmed (look at the last photo); otherwise it says where it stopped. It stops before a last press that can't be taken back (send, invite, delete, pay, place an order) and shows it as not pressed. The run is saved as a test, so the guide can be checked again with no AI.";
@@ -341,7 +341,8 @@ export async function runGuideCommand(argv: string[], hooks: GuideCommandHooks):
           // The saved test this run wrote (in the stage), if any: never one from before it.
           const test = files.saved ?? files.draft ?? (existsSync(savedPath) ? savedPath : undefined);
           const at = join(dir, "test.json");
-          const guide = await writeGuide(guideResult(result, title), runDir, stage, { scrub: scrubGuide, ...(test ? { test: scrubGuide(shown(at)) } : {}), ...(hooks.painter ? { painter: hooks.painter } : {}) });
+          // From the project folder, with "/" between names: never a path of this machine in a guide people commit.
+          const guide = await writeGuide(guideResult(result, title), runDir, stage, { scrub: scrubGuide, ...(test ? { test: scrubGuide(nearPath(at, dirname(root))) } : {}), ...(hooks.painter ? { painter: hooks.painter } : {}) });
           const was = guideAt(dir);
           const { changesMarkdown, moveGuide, stepDiff } = await import("./guide-check.ts");
           if (was && guideRank(guide) < guideRank(was)) {

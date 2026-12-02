@@ -6,7 +6,7 @@
 //   node --test --test-concurrency=6 cli/guide-check.test.ts
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ import { RULES } from "../packages/scanner/src/tester/act.ts";
 import { readSaved, savedPathFor, writeSaved, type SavedStep, type SavedTest } from "../packages/scanner/src/tester/cache.ts";
 import { holdsStop, NOTES_CHANGED, replanOf, runTest, STOP_GONE } from "../packages/scanner/src/tester/run.ts";
 import type { Action, DecideInput, PlannedStep, TesterBrain, TestResult } from "../packages/scanner/src/tester/types.ts";
-import { backHome, checkExit, checkOf, runGuideCheck, stepDiff, stoppedOutside, CHECK_EXIT } from "./guide-check.ts";
+import { backHome, checkExit, checkOf, runGuideCheck, stepDiff, stoppedOutside, testOf, CHECK_EXIT } from "./guide-check.ts";
 import { guideDirFor, guideLines, guideName, listGuides, runGuideCommand, type GuideDone } from "./guide-command.ts";
 import { writeGuide, type Guide, type GuideStep, type Painter } from "./guide-writer.ts";
 import { colors } from "./term.ts";
@@ -437,7 +437,9 @@ describe("a guide proven up to its last press, written fresh (no saved test befo
     assert.equal(g.proven, false);
     // The saved test, in the guide's own folder: its steps up to the press, the press kept as the stop, never a press.
     const test = join(dir, "test.json");
-    assert.equal(g.test, test);
+    // Named from the project folder, never by this machine's path, and found again from there.
+    assert.equal(g.test, `contextmachines/guides/${basename(dirname(dir))}/${basename(dir)}/test.json`);
+    assert.equal(testOf(g, root, join(d, "elsewhere")), test);
     assert.equal(existsSync(savedPathFor(join(root, "tests"), guideName(goal), url)), false, "nothing under tests/");
     const saved = readSaved(test);
     assert.equal(saved.draft, undefined);
@@ -656,7 +658,10 @@ describe("a changed guide from CI: the redrafts artifact downloaded into context
     assert.ok(files.length > 0 && files.every((f) => /^[^/]+\/show-the-members\/draft\//.test(f)), files.join(", "));
     assert.ok(files.some((f) => f.endsWith("/draft/changes.md")) && files.some((f) => f.endsWith("/draft/guide.json")), files.join(", "));
     // `gh run download … --dir contextmachines/guides` never writes over a file: a copy that fails on one.
-    cpSync(artifact, join(g.d, "contextmachines", "guides"), { recursive: true, force: false, errorOnExist: true });
+    for (const f of files) {
+      mkdirSync(dirname(join(g.d, "contextmachines", "guides", f)), { recursive: true });
+      copyFileSync(join(artifact, f), join(g.d, "contextmachines", "guides", f), constants.COPYFILE_EXCL);
+    }
     assert.ok(existsSync(join(g.dir, "draft", "guide.json")));
     const ok = await cm(g.d, ["guide", "accept", g.slug]);
     assert.equal(ok.code, 0, ok.err + ok.out);

@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, win32 } from "node:path";
+import { basename, join, relative, sep, win32 } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FORM_SEND, irreversiblePress, RULES, stepNames } from "../packages/scanner/src/tester/act.ts";
@@ -306,7 +306,7 @@ describe("guide, through the command and the real test run", { concurrency: 3 },
     assert.deepEqual(all.filter(leaks), []);
     const g = readGuide(d, goal);
     assert.ok(!leaks(JSON.stringify(g.json)), JSON.stringify(g.json));
-    assert.ok(g.json.test.endsWith(`${name}/test.json`), g.json.test);
+    assert.equal(g.json.test, `contextmachines/${relative(join(d, "contextmachines"), g.dir).split(sep).join("/")}/test.json`);
   });
 
   it("--finish is an unknown option, refused before anything runs", async () => {
