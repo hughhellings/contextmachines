@@ -25,13 +25,13 @@
     "check": "npm run typecheck && npm run build:snippet && npm test && npm run build"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.3.0",
+    "@anthropic-ai/sdk": "^1.17.0",
     "@types/node": "^26.6.6",
     "esbuild": "^0.28.2",
     "fast-check": "^4.10.2",
     "happy-dom": "^21.0.4",
     "playwright": "1.61.0",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }
